@@ -290,6 +290,7 @@ class Planner(object):
         el = {
             "key": str(layer["id"]),
             "name": self.element_name(layer),
+            "renamed": bool(rules.rename(layer)),
             "layerId": layer["id"],
             "path": full_path(layer),
             "kind": layer["kind"],

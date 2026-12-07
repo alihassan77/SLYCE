@@ -12,9 +12,13 @@ The caller gives you the skill folder `<skill>`, the PSD path, the output folder
 
 - `<out>/.slyce/review_sheet.png` + `.json`: every exported sprite as written, numbered. **Look at the image.**
 - The PSD composite (`<out>/.slyce/runs/<latest>/composite.png`) or `thumbs/_document.png`. **Look at it.**
-- `<out>/manifest.json`: `elements` (role, treatment, decisions), `sprites`, `duplicates`, `tintedFills`, `gradients` (gradient boxes), `texts`, `skipped`, `warnings`.
+- `<out>/manifest.json`: `verify` (the scripts' mechanical checks), `summary`, `elements` (role, treatment, decisions), `sprites`, `duplicates`, `tintedFills`, `gradients` (gradient boxes), `texts`, `skipped`, `warnings`. Read it with a short script (`python -c` with `json`) that prints the fields you need, not the whole file.
 - `<out>/.slyce/plan_notes.md` (the planner's intent) and `<out>/slyce_rules.json`.
-- The rules: `<skill>/SKILL.md` ("What SLYCE decides"), `<skill>/reference/rules.md` and Ali's `<skill>/reference/house_rules.md`.
+- The rules: Ali's `<skill>/reference/house_rules.md` (read in full). `SKILL.md` ("What SLYCE decides") and `reference/rules.md` hold the engine's thresholds: open them only for a specific question.
+
+**Scripts already checked** (`manifest.verify`): names (Role-Variant, unique, no raw Photoshop names), every sprite file present at the size the manifest says, square power-of-two sizes within the limits, the title at most 512, the background size, element and duplicate links, and that every visible layer is in a sprite, text or skip. When `verify.pass` is true, do not re-check those by hand: spend the review on what needs eyes (checklist 1-3, 5, 8-11 below). When it lists issues, report each as a failure with its fix.
+
+**Work lean.** Every tool call re-sends everything you have read: read each file once, look at the review sheet and the composite, and open single sprites only where the sheet leaves a doubt.
 
 ## Checklist
 

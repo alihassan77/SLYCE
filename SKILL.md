@@ -14,11 +14,13 @@ You give it a PSD; it copies the PSD, reads every layer in Photoshop, decides wh
   reference/rules.md      slyce_rules.json reference and every detection rule with its thresholds
   reference/house_rules.md  Ali's export rules (the planner plans by them, the reviewer checks them); add new feedback here
   agents/                 slyce-planner.md, slyce-reviewer.md (the two agents)
-  scripts/slyce.py        CLI: check, run, redo, analyse, plan, export, process, test
+  scripts/slyce.py        CLI: check, run, redo, analyse, plan, export, process, verify, test
   scripts/slyce_plan.py   tree.json + rules -> plan.json (what to render, what to skip)
   scripts/slyce_process.py renders -> sprites: skips, then slyce_decide.py (fills, slices, gradient boxes),
                           slyce_dupes.py (duplicates), slyce_write.py (sizing, states, parts); helpers in slyce_shapes.py
   scripts/slyce_test.py   regression test: re-process exported PSDs without Photoshop, compare with a baseline
+  scripts/slyce_brief.py  plan_brief.md: a short digest of tree.json + plan.json for the planner
+  scripts/slyce_verify.py the mechanical checks after every export (names, files, sizes, links, coverage)
   scripts/slyce_imaging.py, slyce_png.py, slyce_sheet.py, slyce_review.py, slyce_rules.py
   scripts/install_skill.py installs the skill into ~/.claude/skills/slyce and the agents into ~/.claude/agents
   photoshop/              slyce_read.jsx, slyce_export.jsx, slyce_common.jsx, slyce_check.jsx, json2.jsx, slyce_com.js
@@ -35,12 +37,14 @@ You give it a PSD; it copies the PSD, reads every layer in Photoshop, decides wh
 
 ## Workflow: planner -> export -> reviewer (at most 3 review rounds)
 
+**Run each export in a fresh Claude Code session** (not one that also develops SLYCE or holds a long history): every step re-sends the whole conversation, so a long session multiplies the cost of an export. Keep your own reading small too: the scripts' JSON summaries and the agents' reports are enough; do not open tree.json, plan.json or the manifest in full.
+
 SLYCE works with two agents. Start each with the Agent tool: `subagent_type` `slyce-planner`, `slyce-reviewer` when they are installed (`install_skill.py` copies them to `~/.claude/agents`); otherwise a `general-purpose` agent told to "follow <skill>/agents/slyce-<role>.md". Give every agent the skill folder, the PSD path and the output folder; they know the rest from their file. You (the main agent) run every command yourself (check, analyse, export), relay questions to the user, apply the reviewer's rule fixes, and keep the loop count.
 
 1. **Check:** `$SLYCE check` -> Photoshop version, `ok: true` (2022 / v23 or later). If Photoshop is not running, ask the user to open it.
-2. **Analyse + draft plan:** `$SLYCE analyse --psd "<file.psd>"` then `$SLYCE plan --psd "<file.psd>"` (analysis of a 280 MB PSD with 660 layers takes ~2.5 min: run it in the background if your tool times out). This writes `tree.json`, thumbnails, the draft `plan.json` and the numbered `.slyce/plan_sheet.png`.
+2. **Analyse + draft plan:** `$SLYCE analyse --psd "<file.psd>"` then `$SLYCE plan --psd "<file.psd>"` (analysis of a 280 MB PSD with 660 layers takes ~2.5 min: run it in the background if your tool times out). This writes `tree.json`, thumbnails, the draft `plan.json`, the numbered `.slyce/plan_sheet.png` and `.slyce/plan_brief.md` (the short digest the planner reads instead of tree.json).
 3. **Planner** (`slyce-planner`): studies the PSD preview, plan sheet and tree, and writes `slyce_rules.json`: semantic `Role-Variant` names, the background as a whole and what to pull out of it, ignores (references, mockups, helpers), the title, roles, reuse. It writes `.slyce/plan_notes.md` and returns open questions. **Ask the user the open questions** (only those) before exporting, apply their answers as rules, and show them the plan in a few lines.
-4. **Export (you):** run `$SLYCE redo --clean --psd ...` (render, slice, size, write; minutes on a big PSD, so run it in the background) and read its JSON: `export.errors`, `process.warnings`, the counts. If Photoshop is busy or not running, ask the user; retry at most once.
+4. **Export (you):** run `$SLYCE redo --clean --psd ...` (render, slice, size, write; minutes on a big PSD, so run it in the background) and read its JSON: `export.errors`, `process.warnings`, `process.verify` (the mechanical checks: names, files, sizes, links, coverage), the counts. Fix what `verify` lists with rules and re-run before calling the reviewer, so a review round is never spent on what a script can catch. If Photoshop is busy or not running, ask the user; retry at most once.
 5. **Reviewer** (`slyce-reviewer`, read-only): checks the export against the PSD composite and the rules (checklist in its file) and returns `PASS` or `FAIL` with concrete rule fixes; it writes `.slyce/review_round<N>.md`.
 6. **Loop:** the goal is **one cycle**: plan, export, review, PASS. Stop as soon as the reviewer says PASS; never run extra rounds to "double-check". Only on `FAIL`, apply all the reviewer's fixes in one pass as edits to `slyce_rules.json` (JSON-aware, keep `_help`; rules only, never SLYCE's scripts or the PSD; a fix that contradicts another rule goes to the user as a question), run step 4 again and review again. **3 rounds is a safety cap against an endless loop, not a target.** If round 3 still fails, or a fix "needs a person", stop and ask the user for a suggestion, listing the open issues with the reviewer's evidence.
 7. **Report to the user:** what was exported (count and semantic names), the background (one image, 2048 x 2048), tinted fills, gradient boxes, duplicates, texts for TMP, what was skipped and why (by category), the review verdict and rounds, and `<output>/review.html` (open it with the browser tool if available).

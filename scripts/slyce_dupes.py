@@ -330,3 +330,24 @@ def _dedupe(cands, rules=None):
         m.update(source=src["el"]["name"], review=False, rule=True)
         m["match"] = "rule (" + m["match"] + ")"
         c["dup"] = m
+
+
+GENERIC_NAME = re.compile(r"^(group|layer|rectangle|rect|shape|ellipse|image|vector|path|polygon|line|smart-object|untitled)(-?\d+)*(-copy)?(-?\d+)*$", re.I)
+
+
+def name_copies(cands):
+    """A copy that reuses another sprite and still carries a raw layer name (`Group-3`, `Layer-12`) is named
+    after its source (`Calendar-Ring-2`), so no Photoshop name reaches the manifest. A rename rule always wins."""
+    taken = set(c["el"]["name"].lower() for c in cands)
+    for c in cands:
+        el, dup = c["el"], c["dup"]
+        if not dup or el.get("renamed") or dup.get("sourceExport") or not GENERIC_NAME.match(el["name"]):
+            continue
+        n = 2
+        while ("%s-%d" % (dup["source"], n)).lower() in taken:
+            n += 1
+        new = "%s-%d" % (dup["source"], n)
+        taken.add(new.lower())
+        el.setdefault("notes", []).append("named after its source %s (layer name %s)" % (dup["source"], el["name"]))
+        el["name"] = new
+

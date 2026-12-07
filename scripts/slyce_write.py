@@ -8,6 +8,7 @@ import re
 import time
 
 import slyce_imaging as I
+import slyce_fast as F
 import slyce_png as P
 
 from slyce_shapes import PART_MIN_SSIM, decide_size  # noqa: F401
@@ -382,6 +383,23 @@ def _parts(c, el, entry, result, whole_scale, min_size, max_size, load, write_sp
             parts.append((part, img, x, y))
     if len(parts) < 2:
         return False
+    # A stacked copy (a part with a same-size twin above it at the same place, e.g. an identical gift under its
+    # shaded copy) that the parts above hide completely never shows: skipped as covered. Other hidden parts (a
+    # shadow under a gift) stay: they show when the parts animate.
+    shown = []
+    for i, (part, img, x, y) in enumerate(parts):
+        twin = [q for q in parts[:i] if abs(q[2] - x) <= 2 and abs(q[3] - y) <= 2 and abs(q[1].w - img.w) <= 2 and abs(q[1].h - img.h) <= 2]
+        if twin and _covered(img, x, y, parts[:i]):
+            result["skipped"].append({"layerId": el["layerId"], "name": part["name"], "path": el["path"] + " > " + part["partName"],
+                                      "kind": "part", "category": "covered",
+                                      "reason": "part hidden by the parts above it inside %s" % el["name"],
+                                      "bounds": {"x": x, "y": y, "width": img.w, "height": img.h}})
+            entry["decisions"].append("part %s skipped: covered by the parts above it" % part["name"])
+            continue
+        shown.append((part, img, x, y))
+    parts = shown
+    if len(parts) < 2:
+        return False
     whole, wx, wy = c["img"], c["placed"]["x"], c["placed"]["y"]
     canvas = P.Img(whole.w, whole.h)
     for part, img, x, y in reversed(parts):   # bottom part first
@@ -416,3 +434,26 @@ def _parts(c, el, entry, result, whole_scale, min_size, max_size, load, write_sp
             "scale": round(work.w / float(img.w), 4)})
         entry["sprites"].append(part["name"])
     return True
+
+
+def _covered(img, x, y, above, min_alpha=8, solid=250, allow=0.002):
+    """True when the parts `above` (drawn together) are at least as opaque as `img` (placed at x, y) over every
+    visible pixel of it, within 4 levels; solid (250+) is always enough. At most 0.2 % of its pixels may peek out."""
+    canvas = P.Img(img.w, img.h)
+    for _, a, ax, ay in reversed(above):
+        if ax < x + img.w and ay < y + img.h and ax + a.w > x and ay + a.h > y:
+            I.alpha_over(canvas, a, ax - x, ay - y)
+    if F.ENABLED:
+        a, b = F.np.frombuffer(bytes(img.px), dtype=F.np.uint8)[3::4], F.np.frombuffer(bytes(canvas.px), dtype=F.np.uint8)[3::4]
+        vis = a > min_alpha
+        seen, peek = int(vis.sum()), int((vis & (b < F.np.minimum(a.astype(F.np.int16) - 4, solid))).sum())
+        return seen > 0 and peek <= seen * allow
+    seen = peek = 0
+    src, cov = img.px, canvas.px
+    for i in range(3, len(src), 4):
+        if src[i] > min_alpha:
+            seen += 1
+            if cov[i] < min(src[i] - 4, solid):
+                peek += 1
+    return seen > 0 and peek <= seen * allow
+

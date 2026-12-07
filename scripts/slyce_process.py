@@ -29,7 +29,7 @@ import slyce_imaging as I
 import slyce_png as P
 
 from slyce_shapes import soft_fx  # noqa: F401
-from slyce_dupes import _dedupe  # noqa: F401
+from slyce_dupes import _dedupe, name_copies  # noqa: F401
 from slyce_decide import _decide  # noqa: F401
 from slyce_write import _write  # noqa: F401
 
@@ -193,6 +193,7 @@ def process(plan, renders, out_dir, rules, log=print, clean=False):
     t0 = time.time()
     log("SLYCE: %d elements decided; looking for duplicates" % len(cands))
     _dedupe(cands)
+    name_copies(cands)
     t1 = time.time()
     log("SLYCE: duplicates done in %.0f s; writing sprites" % (t1 - t0))
     _write(cands, result, out_dir, prev, min_size, max_size, load, log, plan.get("artboards"), rules.get("artboardFolders"))

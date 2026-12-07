@@ -199,10 +199,12 @@ def cmd_plan(ctx, run):
                             "overlays": el.get("overlays"), "notes": el.get("notes")}))
     sheet = os.path.join(ctx.state, "plan_sheet.png")
     slyce_sheet.make_sheet(items, sheet)
+    import slyce_brief
+    brief = slyce_brief.write(os.path.join(ctx.state, "plan_brief.md"), tree, plan, ctx.name)
     cats = {}
     for s in plan["skipped"]:
         cats[s["category"]] = cats.get(s["category"], 0) + 1
-    return {"run": os.path.basename(run), "elements": len(plan["elements"]),
+    return {"run": os.path.basename(run), "elements": len(plan["elements"]), "planBrief": brief,
             "parts": sum(len(e["parts"]) for e in plan["elements"]), "texts": len(plan["texts"]),
             "skipped": cats, "warnings": plan["warnings"], "planSheet": sheet,
             "documentPreview": os.path.join(run, "thumbs", "_document.png")}
@@ -356,6 +358,7 @@ def cmd_process(ctx, run, clean=False):
     }
     manifest.update(res)
     manifest["summary"] = summarise(res)
+    manifest["verify"] = cmd_verify(ctx, run, manifest)
     write_json(os.path.join(ctx.out, "manifest.json"), manifest)
     comp = os.path.relpath(os.path.join(run, "composite.png"), ctx.out).replace("\\", "/")
     review = slyce_review.write(ctx.out, manifest, comp if os.path.exists(os.path.join(run, "composite.png")) else None)
@@ -374,8 +377,22 @@ def cmd_process(ctx, run, clean=False):
     out = {"output": ctx.out, "review": review, "manifest": os.path.join(ctx.out, "manifest.json"),
            "reviewSheet": review_sheet, "composite": os.path.join(run, "composite.png"), "files": status}
     out.update(manifest["summary"])
-    out.update({"stale": res["stale"], "removed": res["removed"], "warnings": res["warnings"]})
+    out.update({"stale": res["stale"], "removed": res["removed"], "warnings": res["warnings"], "verify": manifest["verify"]})
     return out
+
+
+def cmd_verify(ctx, run, manifest=None):
+    """The mechanical checks (names, files, sizes, links, coverage): see slyce_verify. Stored in the manifest."""
+    import slyce_verify
+    manifest = manifest or read_json(os.path.join(ctx.out, "manifest.json"))
+    plan_p, tree_p = os.path.join(run, "plan.json"), os.path.join(run, "tree.json")
+    plan = read_json(plan_p) if os.path.exists(plan_p) else None
+    tree = read_json(tree_p) if os.path.exists(tree_p) else None
+    res = slyce_verify.verify(ctx.out, manifest, plan, tree, ctx.rules)
+    log("SLYCE verify: %s" % ("pass" if res["pass"] else "%d issues" % len(res["issues"])))
+    for i in res["issues"]:
+        log("  " + i)
+    return res
 
 
 def summarise(res):
@@ -425,7 +442,7 @@ def main():
     t = sub.add_parser("test", help="re-process already exported PSDs without Photoshop and compare with a baseline")
     t.add_argument("--psd", action="append", help="PSD to test (repeatable; default: tests/cases.json)")
     t.add_argument("--save", action="store_true", help="accept this result as the new baseline")
-    for name in ("run", "redo", "analyse", "plan", "export", "process"):
+    for name in ("run", "redo", "analyse", "plan", "export", "process", "verify"):
         p = sub.add_parser(name)
         p.add_argument("--psd", required=True)
         p.add_argument("--out", help="output folder (default: a folder named after the PSD, next to it)")
@@ -462,6 +479,14 @@ def main():
 
     if a.cmd in ("run", "analyse"):
         result["analyse"] = timed("analyse", cmd_analyse, ctx, a.timeout)
+    if a.cmd == "verify":
+        run = ctx.run_dir(a.run_id)
+        res = cmd_verify(ctx, run)
+        m = read_json(os.path.join(ctx.out, "manifest.json"))
+        m["verify"] = res
+        write_json(os.path.join(ctx.out, "manifest.json"), m)
+        print(json.dumps(res, indent=2))
+        sys.exit(0 if res["pass"] else 1)
     if a.cmd != "analyse":
         run = ctx.run_dir(None if a.cmd == "run" else a.run_id)
         if a.cmd in ("run", "redo", "plan"):

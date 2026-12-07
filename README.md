@@ -20,7 +20,7 @@ python scripts/install_skill.py          # copies the skill to ~/.claude/skills/
 python scripts/install_skill.py --link   # or links the skill, so edits here are live (agents are always copied)
 ```
 
-Restart Claude Code. Check Photoshop is reachable:
+Restart Claude Code. Run each export in a **fresh session**: a long session re-sends its whole history on every step and multiplies the cost. Check Photoshop is reachable:
 
 ```
 python scripts/slyce.py check
@@ -38,6 +38,10 @@ Output goes to a folder named after the PSD, next to it (`D:/UI/Popup/`): `Sprit
 ## Measuring a run
 
 Every command appends a line to `<output>/.slyce/timings.jsonl`: seconds per stage (analyse, plan, export, process, total), layers, renders, sprites, parts and duplicates. The last process run's line is also in `manifest.json` under `timings`.
+
+## Verify
+
+After every export SLYCE checks what a script can check: names (Role-Variant, unique, no raw `Group-3` / `Layer-12`), every sprite file present at the size the manifest says, square power-of-two sizes, element and duplicate links, and every visible layer accounted for. The result is in `manifest.json` `verify`; the reviewer agent then only looks at what needs eyes. `python scripts/slyce.py verify --psd ...` runs it again.
 
 ## Regression test
 
