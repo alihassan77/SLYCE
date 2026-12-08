@@ -130,6 +130,24 @@ class Rules(object):
                     return fam
         return None
 
+    def matched(self, layer, name=None):
+        """Every slyce_rules.json entry that matches this layer, as "key: pattern" (or "key: pattern -> value"),
+        for the manifest: why an element was treated as it was."""
+        out = []
+        for key, v in sorted(self.data.items()):
+            if key.startswith("_") or key == "fxNames":
+                continue
+            if isinstance(v, list):
+                out += ["%s: %s" % (key, p) for p in v if isinstance(p, str) and pattern_matches(p, layer)]
+            elif isinstance(v, dict):
+                for k, val in v.items():
+                    pats = val if key in ("sameSize", "sameCanvas") and isinstance(val, list) else [k]
+                    for p in pats:
+                        if isinstance(p, str) and (pattern_matches(p, layer) or
+                                                   (name and key in ("sameSize", "sameCanvas") and fnmatch.fnmatchcase(name.lower(), p.lower()))):
+                            out.append("%s: %s -> %s" % (key, p, json.dumps(val) if key in ("states",) else (k if key in ("sameSize", "sameCanvas") else val)))
+        return out
+
     def rename(self, layer):
         for pattern, name in (self.get("rename") or {}).items():
             if pattern_matches(pattern, layer):

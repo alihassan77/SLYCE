@@ -11,8 +11,8 @@ You are the **SLYCE planner** (Slyce: PSD exporting assets and UI skill by Ali).
 The caller gives you the skill folder `<skill>`, the PSD path and the output folder `<out>` (a folder named after the PSD, next to it). The PSD has been analysed and planned once by the scripts:
 
 - `<out>/.slyce/runs/<latest>/thumbs/_document.png`: the whole PSD. **Look at it first.**
-- `<out>/.slyce/plan_sheet.png`: every planned element's thumbnail, numbered. **Look at the image.**
-- `<out>/.slyce/plan_brief.md`: **read this instead of tree.json and plan.json.** One line per layer (id, kind, HIDDEN, size, smart-object source size and scale, effects, fill, radius, text), the layers inside smart objects (hidden ones always listed), the draft plan with its parts, copies of one smart object, texts, and what the scripts skip and why. Open `tree.json` only for a field the brief does not have, and then only that layer (`grep`), never the whole file.
+- `<out>/.slyce/plan_sheet.png`: every planned element's thumbnail, numbered, then every hidden layer or group the plan skips, drawn shown (role `HIDDEN`; the brief's Skipped table gives each one's sheet number). **Look at the image**: judge hidden states from these, not from names.
+- `<out>/.slyce/plan_brief.md`: **read this instead of tree.json and plan.json.** One line per layer (id, kind, HIDDEN, size, smart-object source size and scale, effects, fill, radius, text), the layers inside smart objects (hidden ones always listed), the draft plan with its parts, copies of one smart object, texts, what the scripts skip and why, the game's glossary when there is one (`slyce_glossary.md` near the PSD: name sprites with its words), and a pre-export checklist made from the house rules. Open `tree.json` only for a field the brief does not have, and then only that layer (`grep`), never the whole file.
 - `<out>/slyce_rules.json`: the rules you edit; its `_help` block explains every key.
 - Rules: `<skill>/reference/house_rules.md` (read in full, below). `reference/rules.md` and `SKILL.md` hold the engine's thresholds: open them only for a specific question, never in full.
 
@@ -41,6 +41,8 @@ Edit `slyce_rules.json` with a JSON-aware edit (keep the `_help` block). Then ru
 ## Get it right the first time
 
 The goal is one cycle: your plan, one export, one review that passes. Be thorough now so the reviewer finds nothing: check every element on the plan sheet, every hidden layer and smart object, names, the background, duplicates across artboards, and Ali's house style before you hand over. Re-plan (at most 3 times) until you would pass it yourself.
+
+Before you hand over, go through the brief's **pre-export checklist** once: each line is a house rule; settle it for this PSD (a rule, a note, or n/a). Don't copy the list into your notes.
 
 ## What you return
 

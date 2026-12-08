@@ -87,15 +87,8 @@ def run_case(psd, save=False):
         tree = slyce.read_json(os.path.join(run, "tree.json"))
         plan = slyce_plan.make_plan(tree, tctx.rules, os.path.basename(run), ctx.name)
         slyce.write_json(os.path.join(trun, "plan.json"), plan)
-        renders, missing = {}, []
-        for s in slyce.render_specs(plan, tree, run):
-            png = os.path.join(ctx.cache, s["sig"] + ".png")
-            meta = os.path.join(ctx.cache, s["sig"] + ".json")
-            if os.path.exists(png) and os.path.exists(meta):
-                renders[s["key"]] = {"file": png, "bounds": slyce.read_json(meta)["bounds"], "sig": s["sig"]}
-            else:
-                renders[s["key"]] = {"error": "not in the render cache", "sig": s["sig"]}
-                missing.append(s["key"])
+        renders, errors = slyce.cached_renders(slyce.render_specs(plan, tree, run), ctx.cache)
+        missing = [e.split(": ", 1)[0] for e in errors]
         slyce.write_json(os.path.join(trun, "renders.json"), renders)
         slyce.cmd_process(tctx, trun)
         new = fingerprint(slyce.read_json(os.path.join(tmp, "manifest.json")))

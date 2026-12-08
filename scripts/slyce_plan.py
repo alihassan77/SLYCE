@@ -324,6 +324,7 @@ class Planner(object):
         fam = self.rules.family(layer, el["name"])
         if fam:
             el["family"] = fam
+        el["rules"] = self.rules.matched(layer, el["name"])
         cfam = self.rules.canvas_family(layer, el["name"])
         if cfam:
             el["canvasFamily"] = cfam

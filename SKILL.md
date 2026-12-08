@@ -13,6 +13,7 @@ You give it a PSD; it copies the PSD, reads every layer in Photoshop, decides wh
   README.md               team guide
   reference/rules.md      slyce_rules.json reference and every detection rule with its thresholds
   reference/house_rules.md  Ali's export rules (the planner plans by them, the reviewer checks them); add new feedback here
+  reference/slyce_glossary.example.md  template for a game's naming words (slyce_glossary.md near the PSDs; Ali fills it)
   agents/                 slyce-planner.md, slyce-reviewer.md (the two agents)
   scripts/slyce.py        CLI: check, run, redo, analyse, plan, export, process, verify, test
   scripts/slyce_plan.py   tree.json + rules -> plan.json (what to render, what to skip)
@@ -42,7 +43,7 @@ You give it a PSD; it copies the PSD, reads every layer in Photoshop, decides wh
 SLYCE works with two agents. Start each with the Agent tool: `subagent_type` `slyce-planner`, `slyce-reviewer` when they are installed (`install_skill.py` copies them to `~/.claude/agents`); otherwise a `general-purpose` agent told to "follow <skill>/agents/slyce-<role>.md". Give every agent the skill folder, the PSD path and the output folder; they know the rest from their file. You (the main agent) run every command yourself (check, analyse, export), relay questions to the user, apply the reviewer's rule fixes, and keep the loop count.
 
 1. **Check:** `$SLYCE check` -> Photoshop version, `ok: true` (2022 / v23 or later). If Photoshop is not running, ask the user to open it.
-2. **Analyse + draft plan:** `$SLYCE analyse --psd "<file.psd>"` then `$SLYCE plan --psd "<file.psd>"` (analysis of a 280 MB PSD with 660 layers takes ~2.5 min: run it in the background if your tool times out). This writes `tree.json`, thumbnails, the draft `plan.json`, the numbered `.slyce/plan_sheet.png` and `.slyce/plan_brief.md` (the short digest the planner reads instead of tree.json).
+2. **Analyse + draft plan:** `$SLYCE analyse --psd "<file.psd>"` then `$SLYCE plan --psd "<file.psd>"` (analysis of a 280 MB PSD with 660 layers takes ~2.5 min: run it in the background if your tool times out). This writes `tree.json`, thumbnails, the draft `plan.json`, the numbered `.slyce/plan_sheet.png` (planned elements, then the hidden layers the plan skips, drawn shown) and `.slyce/plan_brief.md` (the short digest the planner reads instead of tree.json, ending with a pre-export checklist made from `house_rules.md` and, when one is found near the PSD, the game's `slyce_glossary.md`).
 3. **Planner** (`slyce-planner`): studies the PSD preview, plan sheet and tree, and writes `slyce_rules.json`: semantic `Role-Variant` names, the background as a whole and what to pull out of it, ignores (references, mockups, helpers), the title, roles, reuse. It writes `.slyce/plan_notes.md` and returns open questions. **Ask the user the open questions** (only those) before exporting, apply their answers as rules, and show them the plan in a few lines.
 4. **Export (you):** run `$SLYCE redo --clean --psd ...` (render, slice, size, write; minutes on a big PSD, so run it in the background) and read its JSON: `export.errors`, `process.warnings`, `process.verify` (the mechanical checks: names, files, sizes, links, coverage), the counts. Fix what `verify` lists with rules and re-run before calling the reviewer, so a review round is never spent on what a script can catch. If Photoshop is busy or not running, ask the user; retry at most once.
 5. **Reviewer** (`slyce-reviewer`, read-only): checks the export against the PSD composite and the rules (checklist in its file) and returns `PASS` or `FAIL` with concrete rule fixes; it writes `.slyce/review_round<N>.md`.
@@ -94,7 +95,7 @@ Radial and angle gradients are exported (FUZIO rebuilds radial looks from soft c
 ```
 <PSD folder>/<PSD name>/
   Sprites/<Name>.png, Sprites/<Art>/<Art>-<Part>.png
-  manifest.json      elements (role, treatment, decisions), sprites (texture size, content rect, scale, borders,
+  manifest.json      elements (role, treatment, decisions, rules: the slyce_rules.json entries that matched), sprites (texture size, content rect, scale, borders,
                      placed bounds in PSD px, status), duplicates, tintedFills, gradients (gradient boxes
                      with Gradient2 keys), texts, skipped (category + reason), artboards, stale/owned files,
                      summary (counts, textures by size, textureMB), timings

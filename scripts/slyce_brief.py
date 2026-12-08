@@ -6,6 +6,11 @@ smart-object source size and scale (headroom), effects, text, colours, hidden la
 draft plan's elements and parts, copies of one smart object (reuse hints) and what the scripts skip and why.
 """
 import os
+import re
+
+SKILL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HOUSE_RULES = os.path.join(SKILL, "reference", "house_rules.md")
+GLOSSARY = "slyce_glossary.md"   # a game's naming words, written by Ali; looked up next to the PSD and 3 folders up
 
 DEEP = 2          # smart-object contents shown this many levels deep (hidden layers always shown)
 MANY = 12         # a group inside a smart object with more children than this is summarised
@@ -77,7 +82,7 @@ def _contents(lines, contents, indent):
     walk(None, 0)
 
 
-def write(path, tree, plan, psd_name):
+def write(path, tree, plan, psd_name, hidden_sheet=None, psd_path=None):
     layers = tree.get("layers") or []
     doc = tree.get("document") or {}
     lines = ["# Plan brief: %s" % psd_name, "",
@@ -132,14 +137,65 @@ def write(path, tree, plan, psd_name):
             lines.append('- id:%d "%s" %s %spx %s' % (t["layerId"], (t.get("string") or "").replace("\n", " ")[:60],
                                                       run.get("font", ""), round(run.get("sizePx") or 0), run.get("color", "")))
 
-    lines += ["", "## Skipped by the scripts", "", "| id | path | category | reason |", "|---|---|---|---|"]
+    hidden_sheet = hidden_sheet or {}
+    lines += ["", "## Skipped by the scripts", ""]
+    if hidden_sheet:
+        lines += ["Hidden layers are drawn shown on the plan sheet after the elements (sheet # below).", ""]
+    lines += ["| id | path | category | reason | sheet # |", "|---|---|---|---|---|"]
     for s in plan.get("skipped") or []:
         if s.get("category") == "text":
             continue
-        lines.append("| %s | %s | %s | %s |" % (s.get("layerId"), (s.get("path") or s.get("name") or ""),
-                                               s.get("category"), (s.get("reason") or "").replace("|", "/")))
+        lines.append("| %s | %s | %s | %s | %s |" % (s.get("layerId"), (s.get("path") or s.get("name") or ""),
+                                                    s.get("category"), (s.get("reason") or "").replace("|", "/"),
+                                                    hidden_sheet.get(s.get("layerId"), "")))
     if plan.get("warnings"):
         lines += ["", "## Warnings", ""] + ["- " + w for w in plan["warnings"]]
+    gl = find_glossary(psd_path)
+    if gl:
+        with open(gl, encoding="utf-8") as f:
+            lines += ["", "## Glossary (%s): name sprites with these words" % gl, ""] + f.read().strip().splitlines()
+    lines += ["", "## Pre-export checklist (generated from house_rules.md; the rules themselves are there)", ""]
+    lines += checklist()
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     return path
+
+
+def checklist(path=HOUSE_RULES):
+    """One line per house-rules section with each rule's lead, to go through before writing slyce_rules.json."""
+    out, section = [], ""
+    if not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            m = re.match(r"## (\d+)\. (.+)", line)
+            if m:
+                section = "%s %s" % (m.group(1), m.group(2).strip())
+                continue
+            if not line.startswith("- ") or not section:
+                continue
+            m = re.match(r"- \*\*(.+?)\*\*", line)
+            lead = m.group(1) if m else re.split(r"(?<=[a-z0-9)])[.:;] ", re.sub(r"[*`]", "", line[2:]))[0]
+            lead = lead.strip().rstrip(":. ")
+            lead = lead if len(lead) <= 70 else lead[:67] + "..."
+            if out and out[-1][0] == section:
+                out[-1][1].append(lead)
+            else:
+                out.append((section, [lead]))
+    return ["- [ ] **%s**: %s" % (sec, "; ".join(leads)) for sec, leads in out]
+
+
+def find_glossary(psd_path):
+    """The nearest slyce_glossary.md: in the PSD's folder or up to 3 folders above it."""
+    if not psd_path:
+        return None
+    d = os.path.dirname(os.path.abspath(psd_path))
+    for _ in range(4):
+        p = os.path.join(d, GLOSSARY)
+        if os.path.exists(p):
+            return p
+        up = os.path.dirname(d)
+        if up == d:
+            break
+        d = up
+    return None

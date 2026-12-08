@@ -126,3 +126,5 @@ Files are written only when their pixels changed (`status` new / changed / same)
 ## Render cache
 
 Each render's signature is the SHA-1 of its layer ids, variant, hidden layers and, for every layer involved (and everything inside groups), its properties from `tree.json` plus a hash of its 256 px thumbnail's pixels. Unchanged signatures are not rendered again; `--full` ignores the cache. Cache files not used by a kept run are deleted.
+
+**Smart object copies render once.** A plain render of a smart object (no hidden or shown layers, not turned upright, no mask, no smart filters, wholly on the canvas) whose source, size, turn, look (opacity, fill, blend, effects), fraction of a pixel and thumbnail match an earlier one reuses that render moved by whole pixels (`renders.json` `copyOf`). Analysis does the same for thumbnails. Checked on the test PSDs: every such copy's own render was pixel-identical.

@@ -166,6 +166,11 @@ function slr_smartObject(d) {
     if (sl_hasKey(so, "ID")) out.placedId = so.getString(sl_s("ID"));
     if (sl_hasKey(so, "placed")) out.instanceId = so.getString(sl_s("placed"));
     if (out.placedId === null) out.placedId = out.instanceId;
+    // Smart filters change a copy's pixels without changing its source or transform.
+    out.filters = sl_hasKey(d, "filterFX");
+    try {
+        if (!out.filters && sl_hasKey(d, "smartObject")) out.filters = sl_hasKey(d.getObjectValue(sl_s("smartObject")), "filterFX");
+    } catch (eF) { out.filters = true; }
 
     if (sl_hasKey(so, "transform") && sl_hasKey(so, "size")) {
         var list = so.getList(sl_s("transform"));
@@ -456,6 +461,21 @@ function slr_readLayer(d, stack, order, resolution, warnings) {
     return layer;
 }
 
+// Same key = same thumbnail: a smart object with the same source, size, turn and look, without masks or smart
+// filters, placed at the same fraction of a pixel. null for anything else.
+function slr_copyKey(layer) {
+    var so = layer.smartObject;
+    if (layer.kind !== "smartObject" || !so || !so.placedId || !so.transform || so.nonAffine || so.filters) return null;
+    if (layer.hasMask || layer.hasVectorMask) return null;
+    var c = so.transform.corners;
+    var rel = [];
+    var k;
+    for (k = 0; k < 8; k++) rel.push(Math.round((c[k] - c[k % 2]) * 100));
+    return [so.placedId, Math.round((c[0] - Math.floor(c[0])) * 100), Math.round((c[1] - Math.floor(c[1])) * 100),
+            rel.join(","), layer.opacity, layer.fillOpacity, layer.blendMode, layer.clipped, layer.visible,
+            layer.boundsWithEffects.width, layer.boundsWithEffects.height, JSON.stringify(layer.effects)].join("|");
+}
+
 function slr_thumb(source, layer, path, maxSide) {
     sl_selectLayerById(layer.id);
     var thumbDoc = sl_newDocumentFromSelectedLayer("sl_thumb");
@@ -572,18 +592,46 @@ function slr_main(job, warnings) {
 
         var thumbsDir = new Folder(job.thumbsDir);
         if (!thumbsDir.exists) thumbsDir.create();
+        // Thumbnails: every visible layer, plus each hidden layer or group whose parent shows (an alternative
+        // state the planner must see; drawn shown for the thumbnail, then hidden again). A smart object copy that
+        // looks exactly like an earlier one (same source, transform, look) reuses that thumbnail.
+        var byId = {};
+        for (i = 0; i < layers.length; i++) byId[layers[i].id] = layers[i];
         var targets = [];
         for (i = 0; i < layers.length; i++) {
             layer = layers[i];
-            if (!layer.visible || layer.kind === "adjustment") continue;
+            if (layer.kind === "adjustment") continue;
             if (layer.boundsWithEffects.width <= 0 || layer.boundsWithEffects.height <= 0) continue;
+            if (!layer.visible && !(layer.parentId === null || (byId[layer.parentId] && byId[layer.parentId].visible))) continue;
             targets.push(layer);
         }
+        var seen = {};
+        var key, path, hist;
         for (i = 0; i < targets.length; i++) {
             layer = targets[i];
+            path = thumbsDir.fsName + "/" + layer.id + ".png";
+            key = slr_copyKey(layer);
             try {
-                slr_thumb(doc, layer, thumbsDir.fsName + "/" + layer.id + ".png", job.thumbSize);
+                if (key !== null && seen[key] && new File(seen[key]).copy(path)) {
+                    layer.thumb = "thumbs/" + layer.id + ".png";
+                    continue;
+                }
+                if (layer.visible) {
+                    slr_thumb(doc, layer, path, job.thumbSize);
+                } else {
+                    hist = doc.activeHistoryState;
+                    try {
+                        sl_setLayerVisible(layer.id, true);
+                        slr_thumb(doc, layer, path, job.thumbSize);
+                    } finally {
+                        app.activeDocument = doc;
+                        // Hidden again explicitly: visibility changes are not always in the history.
+                        sl_setLayerVisible(layer.id, false);
+                        doc.activeHistoryState = hist;
+                    }
+                }
                 layer.thumb = "thumbs/" + layer.id + ".png";
+                if (key !== null) seen[key] = path;
             } catch (e) {
                 warnings.push("No thumbnail for layer " + layer.id + " (" + layer.name + "): " + sl_errorText(e));
             }

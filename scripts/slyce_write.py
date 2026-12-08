@@ -41,7 +41,8 @@ def _write(cands, result, out_dir, prev, min_size, max_size, load, log, artboard
     for c in cands:
         el = c["el"]
         entry = {"name": el["name"], "layerId": el["layerId"], "path": el["path"], "role": c["role"], "treatment": c["treatment"],
-                 "placed": c["placed"], "decisions": c["decisions"] + el.get("notes", []), "review": c["review"], "sprites": []}
+                 "placed": c["placed"], "decisions": c["decisions"] + el.get("notes", []), "rules": el.get("rules", []),
+                 "review": c["review"], "sprites": []}
         if c.get("kit"):
             result["tintedFills"].append(c["kit"])
             result["skipped"].append({"layerId": el["layerId"], "name": el["name"], "path": el["path"], "kind": el["kind"],
@@ -171,7 +172,7 @@ def _write(cands, result, out_dir, prev, min_size, max_size, load, log, artboard
             digest, status = write_sprite(rel, final)
             s = {"name": name, "file": rel, "element": el["name"], "layerId": el["layerId"], "path": el["path"], "role": c["role"],
                  "purpose": sp["purpose"], "kind": sp["kind"], "axis": sp["axis"], "placed": sp["placed"], "status": status,
-                 "digest": digest, "mergeWith": el.get("mergeWith"), "notes": entry["decisions"]}
+                 "digest": digest, "mergeWith": el.get("mergeWith"), "notes": entry["decisions"], "rules": entry["rules"]}
             if el.get("gradient") and sp["purpose"] == "frame":
                 s["gradient"] = el["gradient"]
             if el.get("upright") and sp["purpose"] == "main" and img is not sp["img"]:

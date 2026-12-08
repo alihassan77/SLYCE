@@ -21,6 +21,7 @@ import argparse
 import glob
 import hashlib
 import json
+import math
 import os
 import platform
 import shutil
@@ -197,24 +198,43 @@ def cmd_plan(ctx, run):
         items.append((img, {"name": el["name"], "role": el["role"], "path": el["path"], "layerId": el["layerId"],
                             "parts": [p["name"] for p in el.get("parts") or []], "hide": len(el.get("hide") or []),
                             "overlays": el.get("overlays"), "notes": el.get("notes")}))
+    # Then each hidden layer or group the plan skips (an alternative state?), drawn shown, so the planner sees it.
+    by_id = dict((l["id"], l) for l in tree["layers"])
+    hidden_n = {}
+    for sk in plan["skipped"]:
+        l = by_id.get(sk.get("layerId"))
+        if sk.get("category") != "hidden" or not l or not l.get("thumb"):
+            continue
+        thumb = os.path.join(run, l["thumb"])
+        if not os.path.exists(thumb):
+            continue
+        items.append((slyce_png.read_png(thumb), {"name": l["name"], "role": "HIDDEN (not exported)", "path": l["path"],
+                                                  "layerId": l["id"], "hidden": True}))
+        hidden_n[l["id"]] = len(items)
     sheet = os.path.join(ctx.state, "plan_sheet.png")
     slyce_sheet.make_sheet(items, sheet)
     import slyce_brief
-    brief = slyce_brief.write(os.path.join(ctx.state, "plan_brief.md"), tree, plan, ctx.name)
+    brief = slyce_brief.write(os.path.join(ctx.state, "plan_brief.md"), tree, plan, ctx.name, hidden_n, ctx.psd)
     cats = {}
     for s in plan["skipped"]:
         cats[s["category"]] = cats.get(s["category"], 0) + 1
     return {"run": os.path.basename(run), "elements": len(plan["elements"]), "planBrief": brief,
             "parts": sum(len(e["parts"]) for e in plan["elements"]), "texts": len(plan["texts"]),
-            "skipped": cats, "warnings": plan["warnings"], "planSheet": sheet,
+            "skipped": cats, "hiddenOnSheet": len(hidden_n), "warnings": plan["warnings"], "planSheet": sheet,
             "documentPreview": os.path.join(run, "thumbs", "_document.png")}
 
 
 # ---------- export with a render cache ----------
 
+_DIGESTS = {}
+
+
 def _pixel_digest(path):
     # Photoshop writes timestamps into PNG metadata, so hash the decoded pixels, not the file.
-    return slyce_png.read_png(path).digest()
+    key = (path, os.path.getmtime(path))
+    if key not in _DIGESTS:
+        _DIGESTS[key] = slyce_png.read_png(path).digest()
+    return _DIGESTS[key]
 
 
 def _layer_sig(layer, run):
@@ -274,12 +294,58 @@ def render_specs(plan, tree, run):
                 specs.append((spec, members(p["layerIds"])))
     doc = tree["document"]
     out = []
+    sources = {}
     for spec, ids in specs:
         sig_src = {"spec": dict((k, v) for k, v in spec.items() if k != "key"), "doc": [doc["width"], doc["height"]],
                    "layers": [_layer_sig(by_id[i], run) for i in ids]}
         spec["sig"] = hashlib.sha1(json.dumps(sig_src, sort_keys=True).encode("utf-8")).hexdigest()[:20]
+        # Render each smart object once: a copy that renders exactly like an earlier one (same source, size,
+        # turn, look; only moved by whole pixels; wholly on the canvas) reuses that render, moved into place.
+        ck = _copy_key(spec, ids, by_id, doc, run)
+        if ck is not None:
+            src = sources.get(ck[0])
+            if src is None:
+                sources[ck[0]] = (spec, ck[1])
+            else:
+                spec["copyOf"] = src[0]["key"]
+                spec["offset"] = [ck[1][0] - src[1][0], ck[1][1] - src[1][1]]
         out.append(spec)
     return out
+
+
+def _copy_key(spec, ids, by_id, doc, run):
+    """(key, (x, y)) for a plain render of one smart object whose pixels depend only on its source and look,
+    so another layer with the same key renders the same pixels moved by whole pixels; else None."""
+    if spec["variant"] != "full" or spec.get("hide") or spec.get("show") or spec.get("upright") or len(ids) != 1:
+        return None
+    if spec["layerIds"] != ids:
+        return None
+    l = by_id[ids[0]]
+    so = l.get("smartObject") or {}
+    t = so.get("transform")
+    if l["kind"] != "smartObject" or not so.get("placedId") or not t or so.get("nonAffine") or so.get("filters"):
+        return None
+    if l.get("clipped") or l.get("hasMask") or l.get("hasVectorMask") or l.get("artboard") is not None:
+        return None
+    b = l.get("boundsWithEffects") or {}
+    if b.get("width", 0) <= 0 or b.get("x", 0) < 0 or b.get("y", 0) < 0 or \
+            b["x"] + b["width"] > doc["width"] or b["y"] + b["height"] > doc["height"]:
+        return None
+    c = t["corners"]
+    frac = [round(v - math.floor(v), 2) for v in c[:2]]
+    look = {"placedId": so["placedId"], "frac": frac, "size": [round(c[2] - c[0], 2), round(c[7] - c[1], 2)],
+            "t": dict((k, t.get(k)) for k in ("sourceWidth", "sourceHeight", "scaleX", "scaleY", "rotation", "flipped",
+                                               "unrotatedWidth", "unrotatedHeight")),
+            "rel": [round(c[i] - c[i % 2], 2) for i in range(8)],
+            "bounds": [b["width"], b["height"], b["x"] - math.floor(c[0]), b["y"] - math.floor(c[1])],
+            "layer": dict((k, l.get(k)) for k in ("opacity", "fillOpacity", "blendMode", "effects", "shape"))}
+    # The thumbnail (with effects) must match too: it catches what the tree doesn't describe.
+    thumb = l.get("thumb")
+    if thumb and os.path.exists(os.path.join(run, thumb)):
+        look["pixels"] = _pixel_digest(os.path.join(run, thumb))
+    elif "filters" not in so:
+        return None
+    return json.dumps(look, sort_keys=True), (b["x"], b["y"])
 
 
 def cmd_export(ctx, run, full, timeout):
@@ -292,6 +358,8 @@ def cmd_export(ctx, run, full, timeout):
     for s in specs:
         png = os.path.join(ctx.cache, s["sig"] + ".png")
         meta = os.path.join(ctx.cache, s["sig"] + ".json")
+        if s.get("copyOf"):
+            continue  # a smart object copy: its source's render, moved (see cached_renders)
         if full or not (os.path.exists(png) and os.path.exists(meta)):
             job_el = {"key": s["key"], "file": fwd(png), "layerIds": s["layerIds"], "hide": s["hide"], "variant": s["variant"],
                       "show": s.get("show") or []}
@@ -317,22 +385,39 @@ def cmd_export(ctx, run, full, timeout):
                 write_json(os.path.join(ctx.cache, sig + ".json"), {"bounds": item["bounds"]})
             else:
                 write_json(os.path.join(run, "render_error_%s.json" % item["key"].replace(".", "_").replace(":", "_")), item)
-    renders = {}
-    errors = []
-    for s in specs:
-        meta = os.path.join(ctx.cache, s["sig"] + ".json")
-        png = os.path.join(ctx.cache, s["sig"] + ".png")
-        if os.path.exists(meta) and os.path.exists(png):
-            renders[s["key"]] = {"file": png, "bounds": read_json(meta)["bounds"], "sig": s["sig"]}
-        else:
-            err_path = os.path.join(run, "render_error_%s.json" % s["key"].replace(".", "_").replace(":", "_"))
-            err = read_json(err_path)["error"] if os.path.exists(err_path) else "not rendered"
-            renders[s["key"]] = {"error": err, "sig": s["sig"]}
-            errors.append("%s: %s" % (s["key"], err))
+    renders, errors = cached_renders(specs, ctx.cache, run)
     write_json(os.path.join(run, "renders.json"), renders)
     _prune_cache(ctx)
-    return {"run": os.path.basename(run), "renders": len(specs), "rendered": len(todo), "fromCache": len(specs) - len(todo),
-            "seconds": done["seconds"] if done else 0, "errors": errors}
+    copies = sum(1 for s in specs if s.get("copyOf"))
+    return {"run": os.path.basename(run), "renders": len(specs), "rendered": len(todo), "copies": copies,
+            "fromCache": len(specs) - len(todo) - copies, "seconds": done["seconds"] if done else 0, "errors": errors}
+
+
+def cached_renders(specs, cache, run=None):
+    """renders.json entries from the render cache. A smart object copy (spec copyOf) takes its source's render,
+    moved by the copy's offset. Returns (renders, errors)."""
+    renders, errors = {}, []
+    for s in specs:
+        meta = os.path.join(cache, s["sig"] + ".json")
+        png = os.path.join(cache, s["sig"] + ".png")
+        if s.get("copyOf"):
+            src = renders.get(s["copyOf"]) or {}
+            if src.get("bounds"):
+                b = dict(src["bounds"])
+                b["x"] += s["offset"][0]
+                b["y"] += s["offset"][1]
+                renders[s["key"]] = {"file": src["file"], "bounds": b, "sig": src["sig"], "copyOf": s["copyOf"]}
+                continue
+            err = "its source %s was not rendered" % s["copyOf"]
+        elif os.path.exists(meta) and os.path.exists(png):
+            renders[s["key"]] = {"file": png, "bounds": read_json(meta)["bounds"], "sig": s["sig"]}
+            continue
+        else:
+            err_path = os.path.join(run, "render_error_%s.json" % s["key"].replace(".", "_").replace(":", "_")) if run else ""
+            err = read_json(err_path)["error"] if err_path and os.path.exists(err_path) else "not rendered"
+        renders[s["key"]] = {"error": err, "sig": s["sig"]}
+        errors.append("%s: %s" % (s["key"], err))
+    return renders, errors
 
 
 def _prune_cache(ctx):

@@ -59,4 +59,8 @@ It re-plans and re-processes from the latest analysis and the render cache into 
 
 Ali's export rules (naming, sizes, families, backgrounds, states) are in [reference/house_rules.md](reference/house_rules.md). The planner plans by them and the reviewer checks them; add new feedback there.
 
+**Naming glossary per game.** Copy [reference/slyce_glossary.example.md](reference/slyce_glossary.example.md) as `slyce_glossary.md` into a game's PSD folder (or up to 3 folders above) and list the game's words (Panel, Card, Slot, Badge...). Every plan brief below that folder includes it and the planner names sprites with those words.
+
+Each manifest element lists `decisions` (why it got its treatment) and `rules` (the `slyce_rules.json` entries that matched it); the review page shows both when you hover a sprite.
+
 See [SKILL.md](SKILL.md) for the workflow, [reference/rules.md](reference/rules.md) for every rule and threshold, and [agents/](agents/) for the planner and reviewer.

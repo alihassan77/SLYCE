@@ -75,7 +75,7 @@ def write(out_dir, manifest, composite_rel):
             tags.append("<span class=tag>+%d merged</span>" % len(s["mergeWith"]))
         if s.get("gradient"):
             tags.append("<span class=tag>frame of gradient box</span>")
-        why = "\n".join(s.get("notes") or [])
+        why = "\n".join((s.get("notes") or []) + ["rule " + r for r in s.get("rules") or []])
         return ("<div class=card title='%s'><div class=thumb><img loading=lazy src='%s'></div><div class=meta><div class=n>%s</div>%s"
                 "<div><code>%s</code></div><div class=mute>at %s &middot; id:%s</div></div></div>") % (
             _e(why), _e(s["file"]), _e(s["name"]), "".join(tags), _e(s["path"]), _b(s["placed"]), _e(s["layerId"]))
