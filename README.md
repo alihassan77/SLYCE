@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="SLYCE - PSD exporting assets and UI skill by Ali" width="100%">
+</p>
+
 # SLYCE
 
 **Slyce: PSD exporting assets and UI skill by Ali.** A Claude Code skill that takes a Photoshop PSD and exports its UI and 2D art as optimized, engine-ready sprites, with a planner and a reviewer agent around one export command.
