@@ -292,7 +292,37 @@ function slr_contentLayers() {
         layers.push(layer);
         if (section === "layerSectionStart") stack.push({ id: layer.id, visible: layer.visible });
     }
+    slr_tightGroupBounds(layers);
     return layers;
+}
+
+// Photoshop can report a group inside smart object contents as the whole canvas (seen with empty pixel layers
+// and hidden shapes inside). A group's box becomes what its visible layers cover, when that is smaller.
+function slr_tightGroupBounds(layers) {
+    var byId = {};
+    var boxes = {};
+    var i, l, b, p, u;
+    for (i = 0; i < layers.length; i++) byId[layers[i].id] = layers[i];
+    for (i = 0; i < layers.length; i++) {
+        l = layers[i];
+        b = l.boundsWithEffects;
+        if (l.kind === "group" || l.kind === "adjustment" || !l.visible || b.width <= 0 || b.height <= 0) continue;
+        for (p = byId[l.parentId]; p; p = byId[p.parentId]) {
+            u = boxes[p.id];
+            boxes[p.id] = u ? { x0: Math.min(u.x0, b.x), y0: Math.min(u.y0, b.y), x1: Math.max(u.x1, b.x + b.width), y1: Math.max(u.y1, b.y + b.height) }
+                            : { x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height };
+        }
+    }
+    for (i = 0; i < layers.length; i++) {
+        l = layers[i];
+        u = boxes[l.id];
+        if (l.kind !== "group" || !u) continue;
+        b = l.boundsWithEffects;
+        if (u.x0 >= b.x && u.y0 >= b.y && u.x1 <= b.x + b.width && u.y1 <= b.y + b.height &&
+            (u.x1 - u.x0) * (u.y1 - u.y0) < b.width * b.height) {
+            l.boundsWithEffects = { x: u.x0, y: u.y0, width: u.x1 - u.x0, height: u.y1 - u.y0 };
+        }
+    }
 }
 
 // The parts of the active document: its top-level layers, or inside a lone top-level group.
@@ -315,6 +345,24 @@ function slr_readContents(source, layer, thumbsDir, thumbSize, warnings) {
         for (k = 0; k < listed.length; k++) {
             all.push({ id: listed[k].id, name: listed[k].name, kind: listed[k].kind, parentId: listed[k].parentId,
                        visible: listed[k].visible, ownVisible: listed[k].ownVisible, bounds: listed[k].boundsWithEffects });
+        }
+        // A thumbnail of each hidden layer, so repainting one (same name, same size) is seen as a change and
+        // the renders that show it (states) are drawn again. The contents are closed unsaved below.
+        for (k = 0; k < all.length; k++) {
+            if (all[k].visible || all[k].kind === "group") continue;
+            var hpath = thumbsDir + "/so" + layer.id + "_h" + all[k].id + ".png";
+            var hist = contents.activeHistoryState;
+            try {
+                if (!all[k].ownVisible) sl_setLayerVisible(all[k].id, true);
+                slr_thumb(contents, { id: all[k].id }, hpath, thumbSize);
+                all[k].thumb = "thumbs/so" + layer.id + "_h" + all[k].id + ".png";
+            } catch (eH) {
+                warnings.push("No thumbnail for hidden layer " + all[k].name + " in " + layer.name + ": " + sl_errorText(eH));
+            } finally {
+                app.activeDocument = contents;
+                if (!all[k].ownVisible) sl_setLayerVisible(all[k].id, false);
+                contents.activeHistoryState = hist;
+            }
         }
         parts = slr_parts(slr_topLevelItems());
         var i;
@@ -554,9 +602,20 @@ function slr_main(job, warnings) {
         if (openPath === copy.fsName) app.documents[i].close(SaveOptions.DONOTSAVECHANGES);
     }
 
+    slr_lap("prepare");
     var doc = app.open(copy);
+    slr_lap("open");
+    var unpacked = [];
+    var unpackSignature = null;
     try {
         app.activeDocument = doc;
+        if (job.unpack && job.unpack.length) {
+            unpacked = sl_unpackSmartObjects(job.unpack);
+            for (i = 0; i < unpacked.length; i++)
+                if (unpacked[i].status !== "ok") warnings.push("Could not unpack " + unpacked[i].target + ": " + unpacked[i].error);
+            unpackSignature = sl_layerSignature();
+            slr_lap("unpack");
+        }
         var document = {
             width: Math.round(doc.width.as("px")),
             height: Math.round(doc.height.as("px")),
@@ -589,6 +648,7 @@ function slr_main(job, warnings) {
         }
 
         slr_checkMissingFonts(layers, warnings);
+        slr_lap("layers");
 
         var thumbsDir = new Folder(job.thumbsDir);
         if (!thumbsDir.exists) thumbsDir.create();
@@ -638,10 +698,13 @@ function slr_main(job, warnings) {
             if (i % 5 === 0) slr_progress(job, count + Math.round(i / targets.length * count), count * 2, "Thumbnails " + i + "/" + targets.length);
         }
 
+        slr_lap("thumbnails");
+        SLR_PHASES.thumbnails = { seconds: SLR_PHASES.thumbnails, count: targets.length };
         // Composition: groups from the tree, smart objects from their contents in this copy.
         slr_groupCompositions(layers);
         slr_progress(job, count * 2, count * 2, "Smart object contents");
         slr_smartCompositions(doc, layers, thumbsDir.fsName, job.thumbSize, warnings);
+        slr_lap("smartObjects");
 
         try {
             slr_documentThumb(doc, thumbsDir.fsName + "/_document.png", job.documentThumbSize);
@@ -656,12 +719,22 @@ function slr_main(job, warnings) {
             warnings.push("No composite: " + sl_errorText(e));
         }
 
-        sl_writeAtomic(job.treePath, JSON.stringify({ schema: 1, document: document, layers: layers }, null, 2));
+        slr_lap("documentImages");
+        sl_writeAtomic(job.treePath, JSON.stringify({ schema: 1, document: document, layers: layers, unpacked: unpacked, unpackSignature: unpackSignature }, null, 2));
         slr_progress(job, count * 2, count * 2, "Done");
         return layers.length;
     } finally {
         doc.close(SaveOptions.DONOTSAVECHANGES);
     }
+}
+
+// Seconds per read step, reported in read_done.json "phases" (where the read's time goes).
+var SLR_PHASES = {};
+var SLR_LAST = new Date().getTime();
+function slr_lap(name) {
+    var now = new Date().getTime();
+    SLR_PHASES[name] = Math.round((now - SLR_LAST) / 100) / 10;
+    SLR_LAST = now;
 }
 
 (function () {
@@ -690,6 +763,7 @@ function slr_main(job, warnings) {
                 errors: errors,
                 warnings: warnings,
                 layers: layerCount,
+                phases: SLR_PHASES,
                 photoshopVersion: app.version
             }, null, 2));
         } catch (e2) {

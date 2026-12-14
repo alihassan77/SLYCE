@@ -7,6 +7,7 @@ import os
 import re
 import time
 
+import slyce_fast as F
 import slyce_imaging as I
 import slyce_png as P
 
@@ -25,6 +26,8 @@ TITLE_MAX = 512       # the main title image is never larger (12.3)
 # ---------- silhouette fitting (SLYCE: pixel layers without a live shape) ----------
 
 def _row_insets(img, thr):
+    if F.ENABLED:
+        return F.row_insets(img, thr)
     w = img.w
     a = img.alpha()
     out = []
@@ -250,9 +253,23 @@ def _sample(keys, t):
 def rebuild_gradient_box(m, full, fx, fy, mask, mx, my, frame, frx, fry, shape):
     """The gradient drawn inside the fill mask (Gradient2: Vertical bottom 0 -> top 1, Horizontal left -> right),
     with the frame on top; all in the full render's frame (document positions)."""
-    out = P.Img(full.w, full.h)
     vertical = m["gradientType"] == "Vertical"
     sx, sy, sw, sh = shape["x"], shape["y"], max(1, shape["width"]), max(1, shape["height"])
+
+    def colour_at(d):
+        """(r, g, b, a) for a pixel centre at document y (vertical) or x: one gradient line."""
+        t = (sy + sh - d) / sh if vertical else (d - sx) / sw
+        t = min(1.0, max(0.0, 0.5 + (t - 0.5) / m["zoom"]))
+        c = _sample(m["_c"], t)
+        return c[1], c[2], c[3], _sample(m["_a"], t)[4]
+
+    if F.ENABLED:
+        out = F.gradient_fill(full.w, full.h, fx, fy, mask, mx, my, colour_at, vertical, P.Img)
+        if frame is not None:
+            I.alpha_over(out, frame, frx - fx, fry - fy)
+        return out
+    out = P.Img(full.w, full.h)
+    lines = {}
     for y in range(full.h):
         dy = fy + y + 0.5
         my_ = int(math.floor(dy - my))
@@ -266,12 +283,12 @@ def rebuild_gradient_box(m, full, fx, fy, mask, mx, my, frame, frx, fry, shape):
             cov = mask.px[(my_ * mask.w + mx_) * 4 + 3]
             if cov == 0:
                 continue
-            t = (sy + sh - dy) / sh if vertical else (dx - sx) / sw
-            t = min(1.0, max(0.0, 0.5 + (t - 0.5) / m["zoom"]))
-            c = _sample(m["_c"], t)
-            a = _sample(m["_a"], t)[4]
+            d = dy if vertical else dx
+            if d not in lines:
+                lines[d] = colour_at(d)
+            r, g, b, a = lines[d]
             o = (y * full.w + x) * 4
-            out.px[o:o + 4] = bytes((c[1], c[2], c[3], int(round(a * cov / 255.0))))
+            out.px[o:o + 4] = bytes((r, g, b, int(round(a * cov / 255.0))))
     if frame is not None:
         I.alpha_over(out, frame, frx - fx, fry - fy)
     return out
@@ -279,7 +296,7 @@ def rebuild_gradient_box(m, full, fx, fy, mask, mx, my, frame, frx, fry, shape):
 
 # ---------- sizing (FUZIO Sizing; spec 9.8) ----------
 
-def decide_size(max_side, sliced, keep_detail, min_size, max_size, cap, soft=False, stroked=False):
+def decide_size(max_side, sliced, keep_detail, min_size, max_size, cap, soft=False, stroked=False, psd_side=None, max_shrink=0.0):
     if max_side <= 0:
         return {"size": min_size, "scale": 1.0, "reason": "empty"}
     lg = math.log(max_side, 2)
@@ -290,12 +307,17 @@ def decide_size(max_side, sliced, keep_detail, min_size, max_size, cap, soft=Fal
         # Soft shadows and glows tolerate a little more blur: never pushed up to the next size (Ali).
         exp = lower
         reason = "soft (shadow/glow): rounded down, 2^floor(log2(%d))" % max_side
-    elif band and keep_detail:
-        exp = lower + 1
-        reason = "within 5%% of the rounding boundary %d px; rounded up for text or thin strokes" % round(boundary)
+    elif psd_side and psd_side < max_side:
+        # A sharper render than the PSD (headroom): nearest size, but never below its size in the PSD.
+        exp = max(int(round(lg)), int(math.ceil(math.log(psd_side, 2) - 1e-9)))
+        reason = "headroom render %d px (%d px in the PSD): 2^round(log2), never below the PSD size" % (max_side, psd_side)
+    elif 2 ** lower >= max_side * (1.0 - max_shrink):
+        exp = lower
+        reason = "2^floor(log2(%d)): shrinks %.0f%%, within maxShrink %.0f%%" % (max_side, 100 * (1 - 2 ** lower / float(max_side)), 100 * max_shrink)
     else:
-        exp = int(round(lg))
-        reason = "2^round(log2(%d))" % max_side
+        # Never shrink (Ali, Leaderboard): art is padded up to the next power of two and keeps every pixel.
+        exp = int(math.ceil(lg - 1e-9))
+        reason = "rounded up, never shrunk: 2^ceil(log2(%d))" % max_side
     size = max(min_size, min(max_size, 2 ** max(0, exp)))
     if stroked and not sliced and not soft and size < 0.8 * max_side:
         # A stroked shape shrunk below 0.8 loses its stroke width (3 px -> 2.2 px looks soft and no longer

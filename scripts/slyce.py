@@ -24,6 +24,7 @@ import json
 import math
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -45,8 +46,59 @@ PS_DIR = os.path.join(SKILL_ROOT, "photoshop")
 MIN_PS_MAJOR = 23
 
 
-def log(msg):
-    print(msg, file=sys.stderr, flush=True)
+_LOG = []   # the open <out>/.slyce/log.txt of this command
+
+
+def log(msg, detail=False):
+    """Progress: every line goes to the command's log file; only stage lines (not detail) reach the screen,
+    which is the agent's context."""
+    if _LOG:
+        _LOG[0].write(msg + "\n")
+        _LOG[0].flush()
+    if not detail:
+        print(msg, file=sys.stderr, flush=True)
+
+
+def open_log(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    while _LOG:
+        _LOG.pop().close()
+    _LOG.append(open(path, "w", encoding="utf-8"))
+    _LOG[0].write("SLYCE %s  %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), " ".join(sys.argv[1:])))
+    return path
+
+
+_NAME_LIKE = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+|'[^']*'|\d+(?:\.\d+)?")
+
+
+def collapse(lines, limit=15):
+    """Messages for the screen, each kind once: lines that differ only in names and numbers become the first
+    one plus the other subjects (`... (similar: Booster-Hand, Booster-Shuffle)`). The full list stays in the
+    manifest and the log."""
+    groups = []
+    index = {}
+    for line in lines or []:
+        subject, _, rest = line.partition(" ")
+        key = _NAME_LIKE.sub("#", rest)
+        if key not in index:
+            index[key] = len(groups)
+            groups.append([line, []])
+        else:
+            groups[index[key]][1].append(subject.rstrip(":"))
+    out = []
+    for first, others in groups:
+        if not others:
+            out.append(first)
+            continue
+        named = len(set(others)) == len(others) and first.partition(" ")[0].rstrip(":") not in others
+        if named:
+            more = ", ".join(others[:6]) + (" and %d more" % (len(others) - 6) if len(others) > 6 else "")
+            out.append("%s (similar: %s)" % (first, more))
+        else:
+            out.append("%s (+%d more like this)" % (first, len(others)))
+    if len(out) > limit:
+        out = out[:limit] + ["... %d more kinds: see manifest.json / .slyce/log.txt" % (len(out) - limit)]
+    return out
 
 
 def fwd(p):
@@ -100,7 +152,12 @@ def run_jsx(work_dir, step, script, job, timeout):
     else:
         raise SystemExit("SLYCE needs Photoshop on Windows or macOS.")
     started = time.time()
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 60)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 60)
+    except subprocess.TimeoutExpired:
+        raise SystemExit("Photoshop did not finish %s within %d seconds (timeout %d + 60). Photoshop may still be "
+                         "busy or showing a dialog: check it, then run again (a longer --timeout helps big PSDs)."
+                         % (script, timeout + 60, timeout))
     if not os.path.exists(job["donePath"]):
         raise SystemExit("Photoshop did not finish %s (exit %d): %s%s" % (script, proc.returncode, proc.stderr.strip(), proc.stdout.strip()))
     done = read_json(job["donePath"])
@@ -165,6 +222,15 @@ class Ctx(object):
         return removed
 
 
+def unpack_targets(rules):
+    """Rule `unpack` for Photoshop: "id:<n>" as the number n, anything else as an exact layer name."""
+    out = []
+    for p in rules.get("unpack") or []:
+        p = str(p).strip()
+        out.append(int(p[3:]) if p.lower().startswith("id:") and p[3:].isdigit() else p)
+    return out
+
+
 def cmd_analyse(ctx, timeout):
     run_id = time.strftime("%Y%m%d-%H%M%S")
     run = os.path.join(ctx.runs, run_id)
@@ -181,15 +247,19 @@ def cmd_analyse(ctx, timeout):
         "psdCopy": fwd(copy), "runDir": fwd(run), "treePath": fwd(os.path.join(run, "tree.json")),
         "thumbsDir": fwd(os.path.join(run, "thumbs")), "thumbSize": 256, "documentThumbSize": 1024,
         "compositePath": fwd(os.path.join(run, "composite.png")), "progressPath": fwd(os.path.join(run, "read_progress.json")),
+        "unpack": unpack_targets(ctx.rules),
     }, timeout)
-    return {"run": run_id, "runDir": run, "layers": done.get("layers"), "seconds": done["seconds"],
+    return {"run": run_id, "runDir": run, "layers": done.get("layers"), "seconds": done["seconds"], "phases": done.get("phases"),
             "warnings": done.get("warnings"), "prunedRuns": removed}
 
 
 def cmd_plan(ctx, run):
     tree = read_json(os.path.join(run, "tree.json"))
-    plan = slyce_plan.make_plan(tree, ctx.rules, os.path.basename(run), ctx.name)
+    names_path = os.path.join(ctx.state, "names.json")   # each layer's sprite name in the last plan
+    remembered = read_json(names_path) if os.path.exists(names_path) else None
+    plan = slyce_plan.make_plan(tree, ctx.rules, os.path.basename(run), ctx.name, remembered)
     write_json(os.path.join(run, "plan.json"), plan)
+    write_json(names_path, slyce_plan.plan_names(plan))
     # Plan sheet for the planner agent: every planned element's thumbnail (with effects), numbered.
     items = []
     for el in plan["elements"]:
@@ -211,8 +281,7 @@ def cmd_plan(ctx, run):
         items.append((slyce_png.read_png(thumb), {"name": l["name"], "role": "HIDDEN (not exported)", "path": l["path"],
                                                   "layerId": l["id"], "hidden": True}))
         hidden_n[l["id"]] = len(items)
-    sheet = os.path.join(ctx.state, "plan_sheet.png")
-    slyce_sheet.make_sheet(items, sheet)
+    sheets = slyce_sheet.make_sheet(items, os.path.join(ctx.state, "plan_sheet.png"))
     import slyce_brief
     brief = slyce_brief.write(os.path.join(ctx.state, "plan_brief.md"), tree, plan, ctx.name, hidden_n, ctx.psd)
     cats = {}
@@ -220,7 +289,8 @@ def cmd_plan(ctx, run):
         cats[s["category"]] = cats.get(s["category"], 0) + 1
     return {"run": os.path.basename(run), "elements": len(plan["elements"]), "planBrief": brief,
             "parts": sum(len(e["parts"]) for e in plan["elements"]), "texts": len(plan["texts"]),
-            "skipped": cats, "hiddenOnSheet": len(hidden_n), "warnings": plan["warnings"], "planSheet": sheet,
+            "skipped": cats, "hiddenOnSheet": len(hidden_n), "warnings": collapse(plan["warnings"]),
+            "sheetsIn": ctx.state, "planSheets": [os.path.basename(p) for p in sheets],
             "documentPreview": os.path.join(run, "thumbs", "_document.png")}
 
 
@@ -237,10 +307,22 @@ def _pixel_digest(path):
     return _DIGESTS[key]
 
 
-def _layer_sig(layer, run):
+def _layer_sig(layer, run, inside=False):
+    """What a render of this layer depends on. inside: the render is drawn from the smart object's contents (a
+    state, headroom), where hidden layers may be shown, so their pixels count too (a same-size repaint)."""
     d = dict(layer)
     d.pop("order", None)
     thumb = d.pop("thumb", None)
+    so = d.get("smartObject")
+    if so and so.get("contents"):
+        contents = []
+        for c in so["contents"]:
+            c = dict(c)
+            t = c.pop("thumb", None)
+            if inside and t and os.path.exists(os.path.join(run, t)):
+                c["_pixels"] = _pixel_digest(os.path.join(run, t))
+            contents.append(c)
+        d["smartObject"] = dict(so, contents=contents)
     comp = d.get("composition")
     if comp:
         d["composition"] = {"type": comp.get("type"), "parts": [dict((k, v) for k, v in p.items() if k != "thumb") for p in comp.get("parts") or []]}
@@ -269,6 +351,10 @@ def render_specs(plan, tree, run):
     for el in plan["elements"]:
         spec = {"key": el["key"], "layerIds": el["layerIds"], "hide": el["hide"], "variant": el["variant"], "smartObject": None,
                 "show": el.get("show") or []}
+        if el.get("noShadow"):
+            spec["noShadow"] = el["layerId"]          # rendered without its drop shadow (exported on its own)
+        if el.get("variant") == "shadow":
+            spec["hideEffects"] = el.get("hideEffects") or []
         specs.append((spec, members(el["layerIds"] + el["hide"])))
         # Gradient box candidates: the frame (or style) and the fill renders of the element's own layer.
         for v in el.get("extras") or []:
@@ -297,7 +383,7 @@ def render_specs(plan, tree, run):
     sources = {}
     for spec, ids in specs:
         sig_src = {"spec": dict((k, v) for k, v in spec.items() if k != "key"), "doc": [doc["width"], doc["height"]],
-                   "layers": [_layer_sig(by_id[i], run) for i in ids]}
+                   "layers": [_layer_sig(by_id[i], run, spec["variant"] == "soRender") for i in ids]}
         spec["sig"] = hashlib.sha1(json.dumps(sig_src, sort_keys=True).encode("utf-8")).hexdigest()[:20]
         # Render each smart object once: a copy that renders exactly like an earlier one (same source, size,
         # turn, look; only moved by whole pixels; wholly on the canvas) reuses that render, moved into place.
@@ -316,7 +402,7 @@ def render_specs(plan, tree, run):
 def _copy_key(spec, ids, by_id, doc, run):
     """(key, (x, y)) for a plain render of one smart object whose pixels depend only on its source and look,
     so another layer with the same key renders the same pixels moved by whole pixels; else None."""
-    if spec["variant"] != "full" or spec.get("hide") or spec.get("show") or spec.get("upright") or len(ids) != 1:
+    if spec["variant"] != "full" or spec.get("hide") or spec.get("show") or spec.get("upright") or spec.get("noShadow") or len(ids) != 1:
         return None
     if spec["layerIds"] != ids:
         return None
@@ -352,6 +438,7 @@ def cmd_export(ctx, run, full, timeout):
     plan = read_json(os.path.join(run, "plan.json"))
     tree = read_json(os.path.join(run, "tree.json"))
     os.makedirs(ctx.cache, exist_ok=True)
+    adopt_cache(ctx.cache)
     specs = render_specs(plan, tree, run)
     ext = os.path.splitext(ctx.psd)[1].lower()
     todo = []
@@ -360,7 +447,7 @@ def cmd_export(ctx, run, full, timeout):
         meta = os.path.join(ctx.cache, s["sig"] + ".json")
         if s.get("copyOf"):
             continue  # a smart object copy: its source's render, moved (see cached_renders)
-        if full or not (os.path.exists(png) and os.path.exists(meta)):
+        if full or cache_meta(ctx.cache, s["sig"]) is None:
             job_el = {"key": s["key"], "file": fwd(png), "layerIds": s["layerIds"], "hide": s["hide"], "variant": s["variant"],
                       "show": s.get("show") or []}
             if s["smartObject"]:
@@ -369,6 +456,10 @@ def cmd_export(ctx, run, full, timeout):
                 job_el["soRender"] = s["soRender"]
             if s.get("upright"):
                 job_el["upright"] = s["upright"]
+            if s.get("noShadow"):
+                job_el["noShadow"] = s["noShadow"]
+            if s.get("variant") == "shadow":
+                job_el["hideEffects"] = s.get("hideEffects") or []
             todo.append(job_el)
     done = None
     if todo:
@@ -378,11 +469,13 @@ def cmd_export(ctx, run, full, timeout):
         done = run_jsx(run, "export", "slyce_export.jsx", {
             "psdCopy": fwd(os.path.join(run, "psd_copy" + ext)), "runDir": fwd(run), "elements": todo,
             "logPath": fwd(os.path.join(run, "export_log.json")),
+            "unpack": [u["id"] for u in tree.get("unpacked") or [] if u.get("status") == "ok"],
+            "unpackSignature": tree.get("unpackSignature"),
         }, timeout)
         for item in read_json(os.path.join(run, "export_log.json"))["items"]:
             sig = os.path.splitext(os.path.basename(item["file"]))[0]
             if item["status"] == "ok":
-                write_json(os.path.join(ctx.cache, sig + ".json"), {"bounds": item["bounds"]})
+                write_json(os.path.join(ctx.cache, sig + ".json"), {"bounds": item["bounds"], "scripts": scripts_sig()})
             else:
                 write_json(os.path.join(run, "render_error_%s.json" % item["key"].replace(".", "_").replace(":", "_")), item)
     renders, errors = cached_renders(specs, ctx.cache, run)
@@ -390,7 +483,49 @@ def cmd_export(ctx, run, full, timeout):
     _prune_cache(ctx)
     copies = sum(1 for s in specs if s.get("copyOf"))
     return {"run": os.path.basename(run), "renders": len(specs), "rendered": len(todo), "copies": copies,
-            "fromCache": len(specs) - len(todo) - copies, "seconds": done["seconds"] if done else 0, "errors": errors}
+            "fromCache": len(specs) - len(todo) - copies, "seconds": done["seconds"] if done else 0, "errors": collapse(errors)}
+
+
+# The Photoshop code that draws renders. Changing it makes every cached render stale: each cache entry records
+# the fingerprint of the scripts that drew it (entries from before this existed: <cache>/_scripts.txt).
+RENDER_SCRIPTS = ("slyce_export.jsx", "slyce_common.jsx", "json2.jsx")
+_SCRIPTS_SIG = []
+
+
+def scripts_sig():
+    if not _SCRIPTS_SIG:
+        h = hashlib.sha1()
+        for name in RENDER_SCRIPTS:
+            with open(os.path.join(PS_DIR, name), "rb") as f:
+                h.update(f.read().replace(b"\r\n", b"\n"))
+        _SCRIPTS_SIG.append(h.hexdigest()[:20])
+    return _SCRIPTS_SIG[0]
+
+
+def _legacy_stamp(cache):
+    p = os.path.join(cache, "_scripts.txt")
+    if os.path.exists(p):
+        with open(p, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    return None
+
+
+def adopt_cache(cache):
+    """Cache entries made before renders recorded their scripts were drawn by the scripts present when this
+    first runs; remember that, so a later script change makes them stale too."""
+    if os.path.isdir(cache) and _legacy_stamp(cache) is None:
+        with open(os.path.join(cache, "_scripts.txt"), "w", encoding="utf-8") as f:
+            f.write(scripts_sig())
+
+
+def cache_meta(cache, sig):
+    """The cached render's meta (bounds) when it exists and was drawn by today's Photoshop scripts, else None."""
+    meta, png = os.path.join(cache, sig + ".json"), os.path.join(cache, sig + ".png")
+    if not (os.path.exists(meta) and os.path.exists(png)):
+        return None
+    m = read_json(meta)
+    drawn_by = m.get("scripts") or _legacy_stamp(cache) or scripts_sig()
+    return m if drawn_by == scripts_sig() else None
 
 
 def cached_renders(specs, cache, run=None):
@@ -409,7 +544,7 @@ def cached_renders(specs, cache, run=None):
                 renders[s["key"]] = {"file": src["file"], "bounds": b, "sig": src["sig"], "copyOf": s["copyOf"]}
                 continue
             err = "its source %s was not rendered" % s["copyOf"]
-        elif os.path.exists(meta) and os.path.exists(png):
+        elif cache_meta(cache, s["sig"]) is not None:
             renders[s["key"]] = {"file": png, "bounds": read_json(meta)["bounds"], "sig": s["sig"]}
             continue
         else:
@@ -427,6 +562,8 @@ def _prune_cache(ctx):
         if os.path.exists(rp):
             used.update(r["sig"] for r in read_json(rp).values())
     for f in glob.glob(os.path.join(ctx.cache, "*")):
+        if os.path.basename(f).startswith("_"):
+            continue   # the cache's own notes (_scripts.txt)
         if os.path.splitext(os.path.basename(f))[0] not in used:
             os.remove(f)
 
@@ -435,7 +572,8 @@ def cmd_process(ctx, run, clean=False):
     plan = read_json(os.path.join(run, "plan.json"))
     renders = read_json(os.path.join(run, "renders.json"))
     log("SLYCE: processing %d elements" % len(plan["elements"]))
-    res = slyce_process.process(plan, renders, ctx.out, ctx.rules, log=log, clean=clean)
+    res = slyce_process.process(plan, renders, ctx.out, ctx.rules, clean=clean,
+                                log=lambda m: log(m, detail=m.startswith("  ") or "deciding..." in m))
     manifest = {
         "slyce": VERSION, "psd": ctx.psd, "run": os.path.basename(run), "root": plan["rootName"],
         "document": {"width": plan["document"]["width"], "height": plan["document"]["height"]},
@@ -454,15 +592,18 @@ def cmd_process(ctx, run, clean=False):
         items.append((slyce_png.read_png(f) if os.path.exists(f) else None,
                       {"name": sp["name"], "file": sp["file"], "role": sp["role"], "kind": sp["kind"],
                        "texture": sp["texture"], "scale": sp.get("scale"), "placed": sp["placed"], "path": sp["path"]}))
-    review_sheet = os.path.join(ctx.state, "review_sheet.png")
-    slyce_sheet.make_sheet(items, review_sheet)
+    review_sheets = slyce_sheet.make_sheet(items, os.path.join(ctx.state, "review_sheet.png"))
     status = {}
     for s in res["sprites"]:
         status[s["status"]] = status.get(s["status"], 0) + 1
     out = {"output": ctx.out, "review": review, "manifest": os.path.join(ctx.out, "manifest.json"),
-           "reviewSheet": review_sheet, "composite": os.path.join(run, "composite.png"), "files": status}
+           "sheetsIn": ctx.state, "reviewSheets": [os.path.basename(p) for p in review_sheets], "composite": os.path.join(run, "composite.png"), "files": status}
     out.update(manifest["summary"])
-    out.update({"stale": res["stale"], "removed": res["removed"], "warnings": res["warnings"], "verify": manifest["verify"]})
+    v = manifest["verify"]
+    out.update({"stale": res["stale"], "removed": res["removed"], "warnings": collapse(res["warnings"]),
+                "verify": dict(v, issues=collapse(v.get("issues"))) if v.get("issues") else v})
+    if len(out["warnings"]) < len(res["warnings"]):
+        out["warningsTotal"] = len(res["warnings"])   # all of them: manifest.json "warnings"
     return out
 
 
@@ -476,7 +617,7 @@ def cmd_verify(ctx, run, manifest=None):
     res = slyce_verify.verify(ctx.out, manifest, plan, tree, ctx.rules)
     log("SLYCE verify: %s" % ("pass" if res["pass"] else "%d issues" % len(res["issues"])))
     for i in res["issues"]:
-        log("  " + i)
+        log("  " + i, detail=True)   # the issues reach the screen once, in the command's JSON
     return res
 
 
@@ -522,13 +663,28 @@ def _numpy_version():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # --timeout works before or after the command name (`slyce.py --timeout 60 run ...` or `slyce.py run ... --timeout 60`).
+    # SUPPRESS keeps a command's own (absent) value from overwriting the one given before the command.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--timeout", type=int, default=argparse.SUPPRESS, help="seconds per Photoshop step (default 3600)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("check")
-    t = sub.add_parser("test", help="re-process already exported PSDs without Photoshop and compare with a baseline")
+    sub.add_parser("check", parents=[common])
+    t = sub.add_parser("test", parents=[common], help="re-process already exported PSDs without Photoshop and compare with a baseline")
     t.add_argument("--psd", action="append", help="PSD to test (repeatable; default: tests/cases.json)")
     t.add_argument("--save", action="store_true", help="accept this result as the new baseline")
+    r = sub.add_parser("rule", parents=[common], help="change slyce_rules.json one checked entry at a time",
+                       description="rule add <key> <pattern> [value] | rule remove <key> <pattern> [value] | "
+                                   "rule set <key> <value> | rule show [key] | rule help [key]; "
+                                   "--json '{\"rename\": {...}, \"ignore\": [...]}' adds many at once")
+    r.add_argument("action", choices=["add", "remove", "set", "show", "help"])
+    r.add_argument("key", nargs="?")
+    r.add_argument("pattern", nargs="?")
+    r.add_argument("value", nargs="?")
+    r.add_argument("--psd")
+    r.add_argument("--out", help="output folder (default: a folder named after the PSD, next to it)")
+    r.add_argument("--json", dest="batch", help="many changes at once, as one JSON object")
     for name in ("run", "redo", "analyse", "plan", "export", "process", "verify"):
-        p = sub.add_parser(name)
+        p = sub.add_parser(name, parents=[common])
         p.add_argument("--psd", required=True)
         p.add_argument("--out", help="output folder (default: a folder named after the PSD, next to it)")
         p.add_argument("--run", dest="run_id", help="run id (default: latest)")
@@ -539,6 +695,20 @@ def main():
 
     if a.cmd == "check":
         print(json.dumps(cmd_check(min(a.timeout, 120)), indent=2))
+        return
+    if a.cmd == "rule":
+        if a.action == "help":
+            print(json.dumps(slyce_rules.help_text(a.key), indent=2))
+            return
+        if not a.psd:
+            raise SystemExit("rule %s needs --psd" % a.action)
+        out = Ctx(a.psd, a.out).out
+        if a.action == "show":
+            print(json.dumps(slyce_rules.show(out, a.key), indent=1))
+            return
+        if a.key is None and a.batch is None:
+            raise SystemExit("rule %s needs a key (or --json)" % a.action)
+        print(json.dumps(slyce_rules.edit(out, a.action, a.key, a.pattern, a.value, a.batch), indent=1))
         return
     if a.cmd == "test":
         import slyce_test
@@ -552,6 +722,7 @@ def main():
         sys.exit(0 if all(r["pass"] for r in results) else 1)
     ctx = Ctx(a.psd, a.out)
     ctx.prune_copies()
+    open_log(os.path.join(ctx.state, "log.txt"))
     result = {}
     timings = {}
     started = time.time()
@@ -582,6 +753,7 @@ def main():
             result["process"] = timed("process", cmd_process, ctx, run, a.clean)
     timings["total"] = round(time.time() - started, 1)
     result["timings"] = timings
+    result["log"] = _LOG[0].name if _LOG else None   # every progress line, per element
     _log_timings(ctx, a.cmd, result)
     print(json.dumps(result, indent=2))
 
@@ -607,12 +779,37 @@ def _log_timings(ctx, cmd, result):
         pass
 
 
+def _crash_site(e):
+    """file:line of the innermost SLYCE frame of an exception, for a one-line error."""
+    tb, site = e.__traceback__, None
+    while tb is not None:
+        f = tb.tb_frame.f_code.co_filename
+        if os.path.dirname(os.path.abspath(f)) == HERE:
+            site = "%s:%d" % (os.path.basename(f), tb.tb_lineno)
+        tb = tb.tb_next
+    return site
+
+
 if __name__ == "__main__":
     try:
         main()
     except SystemExit as e:
         if e.code not in (None, 0) and not isinstance(e.code, int):
             print(json.dumps({"error": str(e.code)}, indent=2))
-            log("SLYCE error: %s" % e.code)
+            log("SLYCE error: %s" % e.code, detail=True)   # on screen once: the JSON below
             sys.exit(1)
         raise
+    except KeyboardInterrupt:
+        raise
+    except Exception as e:
+        # Any other failure still answers in JSON; the Python details go to the log, not the agent's context.
+        import tempfile
+        import traceback
+        crash = os.path.join(tempfile.gettempdir(), "slyce_crash.txt")
+        try:
+            with open(crash, "w", encoding="utf-8") as f:
+                f.write(" ".join(sys.argv) + "\n\n" + traceback.format_exc())
+        except OSError:
+            crash = None
+        print(json.dumps({"error": "%s: %s" % (type(e).__name__, e), "where": _crash_site(e), "details": crash}, indent=2))
+        sys.exit(1)

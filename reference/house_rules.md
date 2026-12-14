@@ -8,6 +8,11 @@ Sources: CQ = Charm Quest test, DL = Daily Login test (both 2026-11).
 
 Artists build these PSDs as mocks: during production every state is drawn, and at the final stage only the active state stays visible. A PSD holds many evolutions; work out the current design and its related states before exporting anything hidden.
 
+- **Sections built as one smart object** (list rows, a nav bar) are opened up with `unpack`, so their backgrounds, frames, icons and tab states become their own sprites and their text goes to TMP. Locked smart objects are unlocked in SLYCE's copy only. (Leaderboard)
+- **Coloured drop shadows are separate white sprites.** An icon or object (art, not boxes) with a coloured drop shadow ships as the object without the shadow plus `<Name>-Shadow` in **white at full strength**; the manifest gives the shadow's colour and opacity, so Unity tints it per placement (the same badge sits on blue, green and purple cells). A **black** shadow stays baked: black with alpha works on any surface. Rule `bakeShadow` keeps a coloured one baked. (Leaderboard)
+- **Flat snapshots are not exported.** A flattened raster of UI that already exists in the game (a screenshot pasted in to build new parts around it, e.g. a tabs panel or progress strip with baked text) is reference only: `ignore` it and export only the newly built, layered parts. (Leaderboard)
+- **Hidden copies of a visible section are old variants.** A hidden group that repeats a visible one in other colours (older colour sets, older icons) is an earlier design, not a state: not exported. Only hidden layers that are states of a visible item (off/locked/pressed/selected...) are exported, with `showHidden`. (Leaderboard)
+- **Pieces that will animate ship separately.** A dial's face and its needle, a timer's background and hand: separate sprites (with `unpack` or `parts`), text to TMP, no extra combined sprite. (Leaderboard)
 - **Hidden states are part of the asset.** Look through hidden groups and layers for other states of visible items: off / locked / grey / socket / disabled / pressed / selected / empty / filled. Export them with `showHidden` (plus `split` so each state is its own sprite) and name them `<Item>-<State>` (`Charm-Gift-Grey`, `Btn-Play-Pressed`). (CQ)
 - **Which hidden layers to export**: ignore older hidden versions (previous titles, cards, panels, borrowed icons). Export a hidden layer only when it is a **locked or disabled state** of a visible item, or clearly **linked to an active state** (a highlight, badge or arrow that only shows on the active item). Hidden alternatives that are just other design ideas are not exported unless Ali asks. (DL)
 - **Leftovers are judged by the current active state.** An inactive badge next to the today card (`Badge-Today`) was not exported: the active today state already looks complete (glow behind, arrow) in both artboards, so the badge is most likely from an older version. (DL)
@@ -41,6 +46,7 @@ FUZIO's square powers of two, 32-1024; the title at most 512.
 - **Tiny sprites (under 64 px) and animation states go up a size, never down**, and keep their soft glow edges; a glow's edge is never cut. (CQ)
 - **Parts of one object share one scale**, even when that puts a wide tier in 1024. (CQ)
 - **Stroked UI shapes are not shrunk below 0.8** (a 3 px stroke would turn soft and stop matching its look-alikes): they go up a size (`Bar-Node-DailyStreak` 89 px -> 128). (DL)
+- **Never shrink art to fit a size (Leaderboard).** A sprite is padded up to the next power of two instead of being scaled down to the nearest one (an 86 px shield goes into 128, not 64). Soft shadows and glows still round down; a sharper headroom render is never sized below its size in the PSD. Rule `maxShrink` sets an allowed shrink in percent if memory matters more. This covers the two rules above (tiny sprites and stroked shapes going up a size), which now hold for all art.
 - Confirmed sizes: `Title-CharmQuest` 512, `Btn-Close` / `Btn-Info` 128, `Timer-Needle` 32, `Icon-Tick` 128. (CQ, DL)
 
 ## 5. Slicing and boxes
@@ -49,7 +55,8 @@ FUZIO's square powers of two, 32-1024; the title at most 512.
 - **Fill bars** are rounded at both ends, even when the PSD masks one end straight to show a half fill (`noRoundEnds` keeps a cut). (CQ, DL)
 - **3-sliced buttons** keep a centre wide enough that the sprite is about square in its texture (Btn-Play 212 x 212 in 256), never a 4 px sliver under a shine. (CQ)
 - **Panels with different corner radii stay separate sprites** (Panel-Main and Panel-Bottom): one sprite scaled with pixels-per-unit would change the stroke width. (DL)
-- **A frame around a gradient** (the Day 7 card) exports only its 9-sliced frame; the inside is rebuilt in Unity from a flat white circle plus a gradient component. (DL)
+- **A frame around a gradient** (the Day 7 card) exports only its 9-sliced frame; the inside is rebuilt in Unity from a flat white circle plus a gradient component. (DL) This is for large panels and popup backgrounds: only when the gradient runs over **256 px or more** along its direction (height for a vertical gradient, width for a horizontal one). A shorter gradient (a 155 px leaderboard cell) is exported as **one sprite with the gradient and every style baked in**, 3-sliced only across the gradient (stretched along the side where colours do not change). (Leaderboard)
+- **Flat cells with complex styles** (stroke, inner shadow, bevel, more than one effect) are exported as sliced sprites, not as a tinted white box. Only a plain flat colour becomes a tinted box. (Leaderboard)
 - **Never export a plain white circle or square**: Unity projects already have them. (DL)
 
 ## 6. Animation pieces, states and rotation

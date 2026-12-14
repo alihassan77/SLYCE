@@ -15,6 +15,7 @@ ART_HINTS = ["chest", "character", "char", "logo", "gift", "coin", "gem", "icon"
              "box", "crate", "trophy", "reward", "item", "prop"]
 RENDERABLE = {"pixel", "shape", "smartObject", "fill", "video", "3d"}
 # Name words of UI pieces that are box-like (sliced, flat or gradient boxes) rather than art.
+SHADOW_BLACK = 0x30   # a drop shadow no channel of which is above this counts as black and stays baked
 BOX_HINTS = ["btn", "button", "bar", "frame", "panel", "box", "bg", "background", "popup", "banner", "ribbon", "tab",
              "slot", "fill", "plate", "board", "card", "header", "pill", "rect", "rectangle", "rounded", "base", "window"]
 # Name words of overlays added on top of a background (shine, sparkles, particles): pulled out of the
@@ -107,7 +108,7 @@ def _effect_summary(layer):
 
 
 class Planner(object):
-    def __init__(self, tree, rules):
+    def __init__(self, tree, rules, remembered=None):
         self.tree = tree
         self.rules = rules
         self.doc = tree["document"]
@@ -121,6 +122,24 @@ class Planner(object):
         self.texts = []
         self.warnings = []
         self.names = {}
+        # Names of the last plan (key -> name): a layer keeps its numbered name (Icon-3) when another layer of
+        # the same name is added or removed. Only keys whose layer is still in the PSD hold their names.
+        self.remembered = {}
+        self.reserved = {}
+        renamed = set()   # names set by rename rules now: they always win over a remembered name
+        for l in self.layers:
+            r = rules.rename(l)
+            if r:
+                renamed.add(r.lower())
+        for v in (rules.get("rename") or {}).values():   # also names for generated part names
+            if isinstance(v, str):
+                renamed.add(v.lower())
+        for k, n in (remembered or {}).items():
+            m = re.match(r"^(\d+)", k)
+            if m and int(m.group(1)) in self.by_id and isinstance(n, str):
+                self.remembered[k] = n
+                if n.lower() not in renamed:
+                    self.reserved[n.lower()] = k
         self.artboards = []
         for l in self.layers:
             if l["parentId"] is None and l["kind"] == "group" and l["visible"]:
@@ -137,10 +156,21 @@ class Planner(object):
 
     # ---------- helpers ----------
 
-    def unique(self, name):
-        n = self.names.get(name.lower(), 0) + 1
-        self.names[name.lower()] = n
-        return name if n == 1 else "%s-%d" % (name, n)
+    def unique(self, name, key=None):
+        """A sprite name no element, part or state of this PSD has taken yet (names are file names, and
+        Windows/macOS ignore case): `Btn`, `Btn`, `Btn 2` give Btn, Btn-2, Btn-2-2, never two Btn-2.
+        key: the element, part or state key; it keeps its name of the last plan when that is still `name` or a
+        numbered `name-N`, and no other key takes a name that another layer still in the PSD had last time."""
+        old = self.remembered.get(key) if key else None
+        if old and old.lower() not in self.names and re.match(r"^%s(-\d+)?$" % re.escape(name.lower()), old.lower()):
+            self.names[old.lower()] = True
+            return old
+        out, n = name, 2
+        while out.lower() in self.names or self.reserved.get(out.lower(), key) != key:
+            out = "%s-%d" % (name, n)
+            n += 1
+        self.names[out.lower()] = True
+        return out
 
     def skip(self, layer, category, reason, info=None):
         item = {"layerId": layer["id"], "name": layer["name"], "path": full_path(layer), "kind": layer["kind"],
@@ -271,10 +301,12 @@ class Planner(object):
             self.elements[-1]["overlays"] = [o["name"] for o in overlays]
 
     def element_name(self, layer):
-        name = self.rules.rename(layer) or clean_name(layer["name"], "Layer%d" % layer["id"])
+        explicit = self.rules.rename(layer)
+        name = explicit or clean_name(layer["name"], "Layer%d" % layer["id"])
         if not NAME_RULE.match(name):
             self.warnings.append("name '%s' (%s) does not follow Role-Variant (FUZIO 10.2)" % (name, full_path(layer)))
-        return self.unique(name)
+        # A rename rule's name is taken as written (numbered only if two layers ask for it), never from memory.
+        return self.unique(name, None if explicit else str(layer["id"]))
 
     # ---------- elements ----------
 
@@ -354,7 +386,6 @@ class Planner(object):
                                  "centre": [(c4[0] + c4[2] + c4[4] + c4[6]) / 4.0, (c4[1] + c4[3] + c4[5] + c4[7]) / 4.0],
                                  "rotation": t.get("rotation"), "flipped": t.get("flipped"),
                                  "unrotatedWidth": t.get("unrotatedWidth"), "unrotatedHeight": t.get("unrotatedHeight")}
-        used = set()
         for i, p in enumerate(parts or []):
             if not self.rules.matches("keep", {"id": p.get("id", 0), "name": p["name"], "path": full_path(layer)}) and                     has_fx_name({"name": p["name"]}, self.rules):
                 el["notes"].append("part %s left out (glow/light by name; it stays in the whole image)" % p["name"])
@@ -362,11 +393,7 @@ class Planner(object):
             pname = "%s-%s" % (el["name"], clean_name(p["name"], "Part%d" % (i + 1)))
             generated = pname
             pname = (self.rules.get("rename") or {}).get(pname, pname)   # rename reaches parts by their generated name
-            base, n = pname, 2
-            while pname.lower() in used:
-                pname = "%s-%d" % (base, n)
-                n += 1
-            used.add(pname.lower())
+            pname = self.unique(pname, "%d.p%d" % (layer["id"], i))
             part = {"key": "%d.p%d" % (layer["id"], i), "name": pname, "partName": p["name"], "bounds": p["bounds"],
                     "renamed": pname != generated}
             if p.get("contentIds"):
@@ -377,9 +404,50 @@ class Planner(object):
             el["parts"].append(part)
         b = el["bounds"] or {"width": 0, "height": 0}
         if len(el["parts"]) < 2 or max(b["width"], b["height"]) < 64:
+            for part in el["parts"]:
+                self.names.pop(part["name"].lower(), None)   # never exported: the name is free again
             el["parts"] = []
         self.elements.append(el)
+        self.shadow_split(el, layer)
         return el
+
+    def shadow_split(self, el, layer):
+        """Ali: an object's coloured drop shadow ships as its own white sprite (<Name>-Shadow), so Unity tints it
+        and sets its alpha per placement; the object is rendered without it. A black shadow stays baked: black
+        with alpha works on any surface. Only for art layers (not groups, boxes, titles or backgrounds) with one
+        drop shadow, rendered as placed."""
+        if el["role"] not in ("art", "composed") or layer["kind"] == "group" or el.get("uprightRender") \
+                or el.get("show") or self.rules.matches("bakeShadow", layer):
+            return
+        fx = [e for e in layer.get("effects") or [] if (e.get("params") or {}).get("enabled", True)]
+        drops = [e for e in fx if e["type"] == "dropShadow"]
+        if len(drops) != 1:
+            return
+        p = drops[0].get("params") or {}
+        col = str(p.get("color") or "#000000")
+        try:
+            rgb = [int(col[i:i + 2], 16) for i in (1, 3, 5)]
+        except ValueError:
+            return
+        if max(rgb) <= SHADOW_BLACK:
+            el["notes"].append("drop shadow %s is black: kept in the sprite (black with alpha works on any surface)" % col)
+            return
+        val = lambda k: (p.get(k) or {}).get("value") if isinstance(p.get(k), dict) else p.get(k)
+        info = {"of": el["name"], "color": col.upper(), "opacity": val("opacity"), "blend": p.get("mode"),
+                "distance": val("distance"), "angle": val("localLightingAngle"), "size": val("blur"), "spread": val("chokeMatte")}
+        el["noShadow"] = True
+        key = el["key"] + ".sh"
+        sh = dict(el)
+        sh.update({"key": key, "name": self.unique(el["name"] + "-Shadow", key), "renamed": bool(el.get("renamed")), "layerIds": [layer["id"]],
+                   "hide": [], "show": [], "variant": "shadow", "noShadow": False, "parts": [], "states": [], "extras": [],
+                   "mergeWith": [], "smartObject": None, "hires": None, "uprightRender": None, "family": None,
+                   "keep": True, "noSlice": True, "noReuse": False, "reuse": None, "role": "art", "shadowOf": info,
+                   "hideEffects": sorted(set(e.get("psKey") or e["type"] for e in fx if e["type"] != "dropShadow")),
+                   "notes": ["the drop shadow of %s alone, exported white at full strength: Unity tints it %s at %s%% opacity (Ali)"
+                             % (el["name"], info["color"], info["opacity"])]})
+        el["shadowSprite"] = sh["name"]
+        el["notes"].append("coloured drop shadow %s exported separately as white %s (Ali)" % (col, sh["name"]))
+        self.elements.append(sh)
 
     def smart_extras(self, el, layer):
         """Headroom (a sharper render from the smart object's contents) and states hidden inside it."""
@@ -469,7 +537,7 @@ class Planner(object):
             if (spec.get("show") and not show) or (spec.get("hide") and not hide):
                 el["notes"].append("state %s: some layer names were not found inside the smart object" % state)
             el["states"].append({"key": "%s:state:%s" % (el["key"], state), "state": state,
-                                 "name": spec.get("name") or "%s-%s" % (el["name"], state),
+                                 "name": self.unique(spec.get("name") or "%s-%s" % (el["name"], state), "%s:state:%s" % (el["key"], state)),
                                  "soRender": dict(geo, show=show, hide=hide, scale=state_scale(spec))})
 
     def composed_parts(self, layer):
@@ -641,12 +709,15 @@ class Planner(object):
                 notes.append("holds the main title text: an image of at most 512 px (FUZIO 12.3)")
             self.add_element(layer, role, merge=pending, hide=hide, parts=parts, notes=notes)
             return
-        if pending:
-            self.warnings.append("%s: dependent layers above group %s were merged with its first element" % (
-                ", ".join(m["name"] for m in pending), layer["name"]))
         first = len(self.elements)
         self.walk(layer["id"])
-        if pending and len(self.elements) > first:
+        if pending and len(self.elements) == first:
+            # Clipped to a group that gives no element (everything inside hidden or skipped): nothing to clip to.
+            for m in pending:
+                self.skip(self.by_id[m["id"]], "empty", "clipped to group %s, which exports nothing" % layer["name"])
+        elif pending:
+            self.warnings.append("%s: dependent layers above group %s were merged with its first element" % (
+                ", ".join(m["name"] for m in pending), layer["name"]))
             el = self.elements[first]
             for m in pending:
                 el["mergeWith"].append({"layerId": m["id"], "name": m["name"], "why": m["why"]})
@@ -655,8 +726,28 @@ class Planner(object):
                 el["variant"] = "merged"
 
 
-def make_plan(tree, rules, run_id, root_name):
-    p = Planner(tree, rules)
+def plan_names(plan):
+    """key -> sprite name of every element, part and state: what the next plan keeps (make_plan remembered)."""
+    out = {}
+    for el in plan.get("elements") or []:
+        out[el["key"]] = el["name"]
+        for p in el.get("parts") or []:
+            out[p["key"]] = p["name"]
+        for s in el.get("states") or []:
+            out[s["key"]] = s["name"]
+    return out
+
+
+def make_plan(tree, rules, run_id, root_name, remembered=None):
+    """remembered: plan_names() of the last plan, so numbered names stay with their layers. Only keys this plan
+    still makes (found by a first pass without memory) keep or reserve a name: a dropped part's name is free."""
+    if remembered:
+        first = Planner(tree, rules)
+        first.doc_name = root_name
+        first.walk(None)
+        live = set(plan_names({"elements": first.elements}))
+        remembered = dict((k, v) for k, v in remembered.items() if k in live)
+    p = Planner(tree, rules, remembered)
     p.doc_name = root_name
     p.walk(None)
     return {

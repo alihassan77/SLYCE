@@ -3,6 +3,7 @@ Uniformity, SliceDetector). Pure Python on slyce_png.Img (RGBA, rows top-down, y
 import math
 
 import slyce_fast as F
+import slyce_memo as M
 from slyce_png import Img, resize_area
 
 GREY = (128, 128, 128)
@@ -86,6 +87,8 @@ def passes(rebuilt, render, min_ssim=0.98, max_mae=3.0):
 
 def alpha_over(dst, src, ox, oy):
     """Draws src over dst at (ox, oy), straight alpha."""
+    if F.ENABLED:
+        return F.alpha_over(dst, src, ox, oy)
     for y in range(src.h):
         dy = oy + y
         if dy < 0 or dy >= dst.h:
@@ -115,6 +118,8 @@ def alpha_over(dst, src, ox, oy):
 def is_flat(img, tol=6):
     """(True, (r,g,b,a)) when every visible pixel is one colour within tol (0.2% stray pixels allowed) and at
     least half of them share the inside alpha (a feathered edge or soft shadow is not flat)."""
+    if F.ENABLED:
+        return F.is_flat(img, tol, VISIBLE_ALPHA)
     px = img.px
     best = -1
     ba = 0
@@ -140,6 +145,8 @@ def is_flat(img, tol=6):
 
 def draw_shape(shape, w, h, radius, col):
     """The shape filling w x h, anti-aliased at pixel centres, as the tinted kit sprite draws it."""
+    if F.ENABLED:
+        return F.draw_shape(shape, w, h, radius, col, Img)
     out = Img(w, h)
     hw, hh = w / 2.0, h / 2.0
     radius = min(radius or 0, hw, hh)
@@ -211,8 +218,15 @@ def _line_step(a, b):
     return m
 
 
-def longest_run(n, line, tol):
-    """Longest run of lines equal to the run's first line, strictly inside (not touching either edge)."""
+def _fast():
+    return (LENIENT[0], FAINT_ALPHA, FAINT_TOL)
+
+
+def longest_run(n, line, tol, L=None):
+    """Longest run of lines equal to the run's first line, strictly inside (not touching either edge).
+    L: the same lines as a numpy array (slyce_fast.lines), when numpy is used."""
+    if L is not None:
+        return F.longest_run(L, tol, *_fast())
     best = (0, 0)
     start = 1
     while start <= n - 2:
@@ -226,7 +240,7 @@ def longest_run(n, line, tol):
     return best
 
 
-def is_flat_run(n, line, run, tol):
+def is_flat_run(n, line, run, tol, L=None):
     """Flat fill, not 8-bit banding in a gradient: covers a quarter of the axis, or both ends meet a sharp
     change (more than 3 x tol) such as an edge or a stroke."""
     start, length = run
@@ -235,11 +249,16 @@ def is_flat_run(n, line, run, tol):
     if length * 4 >= n:
         return True
     sharp = 3 * tol
+    if L is not None:
+        return (F.line_step(L, start - 1, start, *_fast()) > sharp
+                and F.line_step(L, start + length - 1, start + length, *_fast()) > sharp)
     return _line_step(line(start - 1), line(start)) > sharp and _line_step(line(start + length - 1), line(start + length)) > sharp
 
 
 def collapse_cols(img, start, length, keep):
     keep_cols = list(range(0, start)) + [start] * keep + list(range(start + length, img.w))
+    if F.ENABLED:
+        return F.take(img, keep_cols, "x", Img)
     out = Img(len(keep_cols), img.h)
     for y in range(img.h):
         row = img.row(y)
@@ -252,6 +271,8 @@ def collapse_cols(img, start, length, keep):
 
 def collapse_rows(img, start, length, keep):
     keep_rows = list(range(0, start)) + [start] * keep + list(range(start + length, img.h))
+    if F.ENABLED:
+        return F.take(img, keep_rows, "y", Img)
     out = Img(img.w, len(keep_rows))
     for i, y in enumerate(keep_rows):
         out.px[i * img.w * 4:(i + 1) * img.w * 4] = img.row(y)
@@ -261,6 +282,8 @@ def collapse_rows(img, start, length, keep):
 def expand_cols(img, centre, keep, target_w):
     extra = target_w - img.w
     cols = list(range(0, centre)) + [centre] * (keep + extra) + list(range(centre + keep, img.w))
+    if F.ENABLED:
+        return F.take(img, cols, "x", Img)
     out = Img(target_w, img.h)
     for y in range(img.h):
         row = img.row(y)
@@ -274,6 +297,8 @@ def expand_cols(img, centre, keep, target_w):
 def expand_rows(img, centre, keep, target_h):
     extra = target_h - img.h
     rows = list(range(0, centre)) + [centre] * (keep + extra) + list(range(centre + keep, img.h))
+    if F.ENABLED:
+        return F.take(img, rows, "y", Img)
     out = Img(img.w, target_h)
     for i, y in enumerate(rows):
         out.px[i * img.w * 4:(i + 1) * img.w * 4] = img.row(y)
@@ -281,6 +306,8 @@ def expand_rows(img, centre, keep, target_h):
 
 
 def max_difference(a, b):
+    if F.ENABLED:
+        return F.max_difference(a, b, LENIENT[0], FAINT_ALPHA, FAINT_TOL)
     m = 0
     pa, pb = a.px, b.px
     for i in range(0, len(pa), 4):
@@ -293,16 +320,17 @@ def max_difference(a, b):
 def decide_slice(img, tol=2, keep=4):
     """FUZIO SliceDecider: collapse the longest flat interior column run and row run to `keep` px; both axes
     give a 9-slice, one a 3-slice. Used only when expanding back reproduces the image within tol.
-    Returns dict(kind, img, borders{left,right,top,bottom}, axis, columnRun, rowRun, maxError)."""
-    res = {"kind": None, "img": img, "borders": None, "axis": None, "maxError": 0}
-    cols = longest_run(img.w, img.col, tol)
-    rows = longest_run(img.h, img.row, tol)
-    res["columnRun"], res["rowRun"] = cols[1], rows[1]
-    # An axis is sliced only when it saves at least `keep` px (a 5 px run collapsed to 4 gains nothing).
-    cx = cols[1] >= 2 * keep and is_flat_run(img.w, img.col, cols, tol)
-    cy = rows[1] >= 2 * keep and is_flat_run(img.h, img.row, rows, tol)
-    if not cx and not cy:
+    Returns dict(kind, img, borders{left,right,top,bottom}, axis, columnRun, rowRun, maxError).
+    The decision is remembered between runs (slyce_memo); the collapsed image is rebuilt from it."""
+    key = "slice|%s|%d|%d|%d" % (img.digest(), tol, keep, LENIENT[0])
+    hit, d = M.get(key)
+    if not hit:
+        d = M.put(key, _slice_decision(img, tol, keep))
+    res = {"kind": None, "img": img, "borders": None, "axis": None, "maxError": d["maxError"],
+           "columnRun": d["cols"][1], "rowRun": d["rows"][1]}
+    if not d["ok"]:
         return res
+    cols, rows, cx, cy = d["cols"], d["rows"], d["cx"], d["cy"]
     cur = img
     b = {"left": 0, "right": 0, "top": 0, "bottom": 0}
     if cx:
@@ -311,26 +339,50 @@ def decide_slice(img, tol=2, keep=4):
     if cy:
         cur = collapse_rows(cur, rows[0], rows[1], keep)
         b["top"], b["bottom"] = rows[0], img.h - (rows[0] + rows[1])
-    exp = cur
-    if cy:
-        exp = expand_rows(exp, rows[0], keep, img.h)
-    if cx:
-        exp = expand_cols(exp, cols[0], keep, img.w)
-    res["maxError"] = max_difference(exp, img)
-    if res["maxError"] > tol:
-        return res
     res.update(img=cur, borders=b, kind="sliced9" if (cx and cy) else "sliced3")
     if not (cx and cy):
         res["axis"] = "x" if cx else "y"
     return res
 
 
+def _slice_decision(img, tol, keep):
+    """decide_slice's work, as plain data: the runs, which axes collapse, the expansion error, whether it slices."""
+    res = {"maxError": 0}
+    lx, ly = (F.lines(img, "x"), F.lines(img, "y")) if F.ENABLED else (None, None)
+    cols = longest_run(img.w, img.col, tol, lx)
+    rows = longest_run(img.h, img.row, tol, ly)
+    res.update(cols=list(cols), rows=list(rows), cx=False, cy=False, ok=False)
+    # An axis is sliced only when it saves at least `keep` px (a 5 px run collapsed to 4 gains nothing).
+    cx = cols[1] >= 2 * keep and is_flat_run(img.w, img.col, cols, tol, lx)
+    cy = rows[1] >= 2 * keep and is_flat_run(img.h, img.row, rows, tol, ly)
+    res.update(cx=bool(cx), cy=bool(cy))
+    if not cx and not cy:
+        return res
+    cur = img
+    if cx:
+        cur = collapse_cols(cur, cols[0], cols[1], keep)
+    if cy:
+        cur = collapse_rows(cur, rows[0], rows[1], keep)
+    exp = cur
+    if cy:
+        exp = expand_rows(exp, rows[0], keep, img.h)
+    if cx:
+        exp = expand_cols(exp, cols[0], keep, img.w)
+    res["maxError"] = max_difference(exp, img)
+    res["ok"] = res["maxError"] <= tol
+    return res
+
+
 def header_split(img, tol=2, keep=4, min_run_fraction=0.25):
     """FUZIO FindHeaderSplit (9.7): the smallest top band below which the rest has a collapsible column run of
     at least a quarter of the width. 0 when none is needed or possible (band at most half the image)."""
+    key = "header|%s|%d|%d|%r" % (img.digest(), tol, keep, min_run_fraction)
+    hit, band = M.get(key)
+    if hit:
+        return band
     LENIENT[0] = False
     try:
-        return _header_split(img, tol, keep, min_run_fraction)
+        return M.put(key, _header_split(img, tol, keep, min_run_fraction))
     finally:
         LENIENT[0] = True
 
@@ -339,8 +391,12 @@ def _header_split(img, tol, keep, min_run_fraction):
     min_run = max(keep + 1, int(math.ceil(img.w * min_run_fraction)))
 
     def body_has_run(band):
+        if F.ENABLED:
+            return longest_run(img.w, None, tol, lx[:, band:])[1] >= min_run
         body = img.crop(0, band, img.w, img.h - band)
         return longest_run(body.w, body.col, tol)[1] >= min_run
+
+    lx = F.lines(img, "x") if F.ENABLED else None
 
     if body_has_run(0):
         return 0
@@ -361,6 +417,8 @@ def _header_split(img, tol, keep, min_run_fraction):
 
 def moments(img):
     """Alpha mass, centroid relative to the image centre (y down), principal axis in degrees, anisotropy 0..1."""
+    if F.ENABLED:
+        return F.moments(img)
     w, h = img.w, img.h
     a = img.alpha()
     m = sx = sy = 0.0
@@ -397,6 +455,8 @@ def moments(img):
 def radial_profile(img):
     """Rotation- and scale-invariant shape signature: alpha mass in 8 rings around the centroid, out to twice
     the radius of gyration, as fractions of the mass."""
+    if F.ENABLED:
+        return F.radial_profile(img, moments(img))
     m, cx, cy, _, _ = moments(img)
     bins = [0.0] * 8
     if m <= 0:

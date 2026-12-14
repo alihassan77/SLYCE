@@ -210,10 +210,82 @@ function sl_resizeImage(width, height) {
     executeAction(sl_c("ImgS"), desc, DialogModes.NO);
 }
 
+// True when the layer has "Lock All" on: Photoshop then refuses "Edit Contents" on a smart object.
+function sl_isLockedAll(layerId) {
+    var ref = new ActionReference();
+    ref.putIdentifier(sl_c("Lyr "), layerId);
+    var d = executeActionGet(ref);
+    if (!d.hasKey(sl_s("layerLocking"))) return false;
+    var lk = d.getObjectValue(sl_s("layerLocking"));
+    return lk.hasKey(sl_s("protectAll")) && lk.getBoolean(sl_s("protectAll"));
+}
+
+// Takes every lock off the selected layer. Only ever used on SLYCE's own PSD copy, which is never saved.
+function sl_unlockSelected() {
+    var ref = new ActionReference();
+    ref.putEnumerated(sl_c("Lyr "), sl_c("Ordn"), sl_c("Trgt"));
+    var desc = new ActionDescriptor();
+    desc.putReference(sl_c("null"), ref);
+    var lk = new ActionDescriptor();
+    lk.putBoolean(sl_s("protectNone"), true);
+    desc.putObject(sl_s("layerLocking"), sl_s("layerLocking"), lk);
+    executeAction(sl_s("applyLocking"), desc, DialogModes.NO);
+}
+
+// Rule "unpack": runs Convert to Layers on these smart objects in SLYCE's own copy (never saved), unlocking
+// them first. targets: layer ids (numbers) or exact layer names. Returns [{target, id, name, status, error}].
+function sl_unpackSmartObjects(targets) {
+    var out = [];
+    var i, j, t, id, d, res;
+    for (i = 0; i < targets.length; i++) {
+        t = targets[i];
+        res = { target: t, id: null, name: null, status: "error", error: null };
+        try {
+            id = null;
+            if (typeof t === "number") id = t;
+            else {
+                for (j = sl_layerCount(); j >= 1; j--) {
+                    d = sl_layerByIndex(j);
+                    if (d.getString(sl_s("name")).toLowerCase() === String(t).toLowerCase() && sl_hasKey(d, "smartObject")) { id = d.getInteger(sl_s("layerID")); break; }
+                }
+            }
+            if (id === null) throw new Error("no smart object named '" + t + "'");
+            var ref = new ActionReference();
+            ref.putIdentifier(sl_c("Lyr "), id);
+            d = executeActionGet(ref);
+            if (!sl_hasKey(d, "smartObject")) throw new Error("layer " + id + " is not a smart object");
+            res.id = id;
+            res.name = d.getString(sl_s("name"));
+            sl_selectLayerById(id);
+            if (sl_isLockedAll(id)) sl_unlockSelected();
+            executeAction(sl_s("placedLayerConvertToLayers"), new ActionDescriptor(), DialogModes.NO);
+            res.status = "ok";
+        } catch (e) {
+            res.error = sl_errorText(e);
+        }
+        out.push(res);
+    }
+    return out;
+}
+
+// Ids and names of every layer, top to bottom: read records them after unpacking and export checks that the
+// same unpacking gave the same layers (Photoshop numbers new layers the same way on the same copy).
+function sl_layerSignature() {
+    var sig = [];
+    var i, d;
+    for (i = sl_layerCount(); i >= 1; i--) {
+        d = sl_layerByIndex(i);
+        sig.push(d.getInteger(sl_s("layerID")) + ":" + d.getString(sl_s("name")));
+    }
+    return sig.join("|");
+}
+
 // Opens a smart object's contents as their own (temporary) document, which becomes active
 // The caller closes it with DONOTSAVECHANGES, so the smart object and the PSD copy are never changed.
+// A smart object with "Lock All" is unlocked first (in the run's copy only: locks do not change pixels).
 function sl_openSmartObjectContents(layerId) {
     sl_selectLayerById(layerId);
+    if (sl_isLockedAll(layerId)) sl_unlockSelected();
     executeAction(sl_s("placedLayerEditContents"), new ActionDescriptor(), DialogModes.NO);
     return app.activeDocument;
 }

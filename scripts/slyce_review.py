@@ -109,7 +109,7 @@ def write(out_dir, manifest, composite_rel):
                 _e(g["name"]), bar, _e(g2.get("gradientType")), len(keys), _e(fill.get("sprite")),
                 ", radius %s" % fill.get("cornerRadius") if fill.get("cornerRadius") else "", _e(g.get("frame") or "none"),
                 _b(g.get("placed")), _e(g["path"])))
-        o.append("<h2>Gradient boxes</h2><p class=mute>Linear gradients in a fixed orientation: the frame sprite plus a Gradient2 fill on the white box or circle (FUZIO 9.4), checked by rebuilding them.</p>"
+        o.append("<h2>Gradient boxes</h2><p class=mute>Linear gradients in a fixed orientation running 256 px or more: the frame sprite plus a Gradient2 fill on the white box or circle (FUZIO 9.4), checked by rebuilding them. Shorter gradients are baked into their sprite.</p>"
                  "<table><tr><th>Element</th><th>Gradient2</th><th>Fill</th><th>Frame sprite</th><th>Placed</th><th>Layer</th></tr>%s</table>" % "".join(rows))
     if m["texts"]:
         rows = []

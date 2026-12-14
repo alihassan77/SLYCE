@@ -25,8 +25,11 @@ import os
 import re
 import time
 
+import slyce_fast as F
 import slyce_imaging as I
+import slyce_memo as M
 import slyce_png as P
+from slyce_rules import safe_path
 
 from slyce_shapes import soft_fx  # noqa: F401
 from slyce_dupes import _dedupe, name_copies  # noqa: F401
@@ -46,6 +49,8 @@ class Canvas(object):
         self.background = None
 
     def covered_fraction(self, img, x0, y0):
+        if F.ENABLED:
+            return F.covered_fraction(self.m, self.w, self.h, img, x0 - self.x, y0 - self.y, I.VISIBLE_ALPHA)
         total = under = 0
         a = img.alpha()
         for y in range(img.h):
@@ -61,6 +66,8 @@ class Canvas(object):
         return (under / float(total)) if total else 1.0
 
     def add(self, img, x0, y0):
+        if F.ENABLED:
+            return F.add_opaque(self.m, self.w, self.h, img, x0 - self.x, y0 - self.y, I.OPAQUE_ALPHA)
         a = img.alpha()
         for y in range(img.h):
             dy = y0 + y - self.y
@@ -102,10 +109,24 @@ def _clip(img, x, y, rect):
     return out, x0 + tx, y0 + ty
 
 
+def white_shadow(img, opacity):
+    """A drop shadow rendered alone becomes white at full strength (Ali): alpha divided by the effect's opacity,
+    so Unity's colour (the shadow's own colour and opacity, in the manifest) gives back the PSD's look."""
+    k = 100.0 / float(opacity) if opacity else 1.0
+    px = bytearray(img.px)
+    for i in range(0, len(px), 4):
+        a = px[i + 3]
+        if a:
+            px[i] = px[i + 1] = px[i + 2] = 255
+            px[i + 3] = min(255, int(round(a * k)))
+    return P.Img(img.w, img.h, px)
+
+
 def process(plan, renders, out_dir, rules, log=print, clean=False):
     """renders: key -> {'file', 'bounds'} or {'error'}; extra renders are '<key>:<variant>'."""
     min_size = int(rules.get("minSize"))
     max_size = int(rules.get("maxSize"))
+    M.open_memo(os.path.join(out_dir, ".slyce", "cache"))   # slicing and duplicate results of earlier runs
     prev = _load_prev(os.path.join(out_dir, "manifest.json"))
     doc = plan["document"]
     canvases = [Canvas(a["rect"]) for a in plan.get("artboards") or []]
@@ -161,6 +182,8 @@ def process(plan, renders, out_dir, rules, log=print, clean=False):
         if img is None:
             skip(el, "covered", "nothing visible on its artboard")
             continue
+        if el.get("shadowOf"):
+            img = white_shadow(img, el["shadowOf"].get("opacity"))
         if max(img.alpha()) < 16 or img.w * img.h <= 4:
             skip(el, "empty", "stray pixels (%dx%d px, nearly invisible)" % (img.w, img.h))
             continue
@@ -186,7 +209,7 @@ def process(plan, renders, out_dir, rules, log=print, clean=False):
         c = {"el": el, "img": img, "placed": placed, "sprites": [], "decisions": [], "review": [], "treatment": None,
              "role": role, "dup": None, "keepDetail": role in ("title", "text") or bool(el.get("thinStroke")),
              "stroked": "stroke" in (el.get("effectTypes") or []) and el["kind"] in ("shape", "fill"),
-             "bgSize": int(rules.get("backgroundSize"))}
+             "bgSize": int(rules.get("backgroundSize")), "maxShrink": float(rules.get("maxShrink") or 0) / 100.0}
         _decide(c, el, img, placed, cv, keep, full_canvas, load)
         cands.append(c)
 
@@ -205,7 +228,12 @@ def process(plan, renders, out_dir, rules, log=print, clean=False):
     if clean:
         # Only files SLYCE itself wrote (listed in the previous manifest) are ever deleted.
         for f in stale:
-            os.remove(os.path.join(out_dir, f))
+            try:
+                path = safe_path(out_dir, f)
+            except SystemExit:
+                result["warnings"].append("--clean left %s alone: not a SLYCE sprite path" % f)
+                continue
+            os.remove(path)
             result["removed"].append(f)
             folder = os.path.dirname(os.path.join(out_dir, f))
             if os.path.isdir(folder) and not os.listdir(folder) and os.path.basename(folder) != "Sprites":
@@ -213,4 +241,5 @@ def process(plan, renders, out_dir, rules, log=print, clean=False):
         stale = []
     result["stale"] = stale
     result["owned"] = sorted(files | set(stale))
+    M.save()
     return result

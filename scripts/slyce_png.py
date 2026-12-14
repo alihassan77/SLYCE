@@ -4,6 +4,7 @@ An image is an `Img` holding width, height and a bytearray of RGBA pixels (8 bit
 row by row, top to bottom). Fine for UI sprites; slow for very large art, which SLYCE seldom resamples.
 """
 import hashlib
+import io
 import struct
 import zlib
 
@@ -118,11 +119,25 @@ def _unfilter(raw, h, stride, bpp):
     return out
 
 
+try:
+    from PIL import Image as _PIL   # optional: decodes PNGs in C; SLYCE's own decoder below gives the same pixels
+    _PIL.MAX_IMAGE_PIXELS = None     # SLYCE's own renders and thumbnails, never untrusted files
+except ImportError:  # pragma: no cover
+    _PIL = None
+
+
 def read_png(path):
     with open(path, "rb") as f:
         data = f.read()
     if data[:8] != PNG_SIG:
         raise ValueError("not a PNG: %s" % path)
+    # 8-bit RGBA, not interlaced (everything Photoshop and SLYCE write): Pillow's bytes are the decoded pixels
+    # exactly as below. Other kinds keep SLYCE's decoder (its handling of tRNS on RGB/grey differs from Pillow).
+    if _PIL is not None and F.ENABLED and data[12:16] == b"IHDR" and data[24:29] == b"\x08\x06\x00\x00\x00":
+        im = _PIL.open(io.BytesIO(data))
+        if im.mode == "RGBA":
+            w, h = im.size
+            return Img(w, h, bytearray(im.tobytes()))
     pos = 8
     idat = []
     palette = None

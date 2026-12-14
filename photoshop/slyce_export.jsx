@@ -8,6 +8,8 @@
 //   frame  - fill 0% and the Gradient Overlay hidden: the stroke/shadow frame of a gradient box
 //   style  - fill 0%: the layer style only (frame of a gradient fill layer)
 //   fill   - effects hidden: the shape itself, the mask of a gradient box
+//   shadow - fill 0% and every effect but the drop shadow hidden: a coloured drop shadow on its own
+//   (any variant with noShadow: the drop shadow of that layer hidden)
 //   part   - some layers of a composed group (layerIds), or layers inside a smart object (smartObject)
 // Each render: select the layers, Layer > Duplicate into a new document of the same canvas, add an empty
 // layer and Merge Visible (bakes the effects), crop, save PNG-24. Every change to the PSD copy is undone
@@ -43,6 +45,13 @@ function slx_render(source, element, path) {
         if (element.variant === "style" || element.variant === "frame") sl_setFillOpacity(element.layerIds[0], 0);
         if (element.variant === "frame") sl_setEffectVisible(element.layerIds[0], "gradientFill", false);
         if (element.variant === "fill") sl_setEffectsVisible(element.layerIds[0], false);
+        // noShadow: the layer without its drop shadow (the shadow is exported on its own, white).
+        if (element.noShadow) sl_setEffectVisible(element.noShadow, "dropShadow", false);
+        // shadow: the drop shadow alone: fill 0% and every other effect hidden.
+        if (element.variant === "shadow") {
+            sl_setFillOpacity(element.layerIds[0], 0);
+            for (i = 0; i < element.hideEffects.length; i++) sl_setEffectVisible(element.layerIds[0], element.hideEffects[i], false);
+        }
         sl_selectLayers(element.layerIds);
         out = sl_newDocumentFromSelectedLayer("sl_export");
         if (element.upright) {
@@ -148,6 +157,14 @@ function slx_main(job, warnings) {
     var source = app.open(copy);
     try {
         app.activeDocument = source;
+        // Rule "unpack": the same Convert to Layers as when the PSD was read, checked to give the same layers.
+        if (job.unpack && job.unpack.length) {
+            var un = sl_unpackSmartObjects(job.unpack);
+            for (i = 0; i < un.length; i++)
+                if (un[i].status !== "ok") throw new Error("Could not unpack " + un[i].target + " again: " + un[i].error);
+            if (sl_layerSignature() !== job.unpackSignature)
+                throw new Error("Unpacking gave different layers than when the PSD was read: run analyse again.");
+        }
         for (i = 0; i < job.elements.length; i++) {
             var element = job.elements[i];
             var item = { key: element.key, file: element.file, bounds: null, status: "error", error: null, attempts: 0 };

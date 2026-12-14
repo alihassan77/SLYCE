@@ -275,11 +275,20 @@ def squarer_slice(img, sl, c):
     return wider
 
 
+GRADIENT_BOX_MIN = 256   # a gradient shorter than this along its direction stays baked in the sprite
+
+
 def _gradient_box(c, el, img, placed, load, add_sprite):
     """FUZIO 9.4: frame (9-sliced) + a Gradient2 fill in the white box/circle, used when its rebuild matches."""
     m = map_gradient(el["gradient"], el.get("fillColor"))
     if not m["supported"]:
         c["decisions"].append("gradient box not possible: %s" % m["reason"])
+        return False
+    sb = el["shapeBounds"]
+    along = sb["height"] if m["gradientType"] == "Vertical" else sb["width"]
+    if along < GRADIENT_BOX_MIN:
+        c["decisions"].append("gradient runs over %d px (under %d): exported as one sprite with its gradient and style baked, "
+                              "sliced only across the gradient (Ali)" % (along, GRADIENT_BOX_MIN))
         return False
     origin = (el.get("shape") or {}).get("origination")
     radius = 0

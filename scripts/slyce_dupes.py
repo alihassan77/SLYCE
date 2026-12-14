@@ -9,6 +9,7 @@ import time
 
 import slyce_fast as F
 import slyce_imaging as I
+import slyce_memo as M
 import slyce_png as P
 
 from slyce_shapes import DUP_AUTO, DUP_REVIEW, KEEP, MAX_DUP_COLOUR_MAE, PROFILE_DISTANCE, _hex, mean_colour  # noqa: F401
@@ -31,6 +32,8 @@ def _alpha_error(a, b):
 
 
 def _exact_equal(a, b):
+    if F.ENABLED:
+        return F.exact_equal(a, b)
     off = 0
     limit = len(a.px) // 4 // 1000
     pa, pb = a.px, b.px
@@ -54,6 +57,8 @@ def _offset(sc, tc, angle, scale, flip):
 
 def _tint_for(img, target):
     """For a white/grey image, the tint that gives the target's average colour; None when it is coloured."""
+    if F.ENABLED:
+        return F.tint_for(img, target)
     ir = ig = ib = ia = tr = tg = tb = ta = 0.0
     coloured = visible = 0
     p, q = img.px, target.px
@@ -80,6 +85,8 @@ def _tint_for(img, target):
 
 
 def _tinted(img, t):
+    if F.ENABLED:
+        return F.tinted(img, t, P.Img)
     out = P.Img(img.w, img.h)
     for k in range(0, len(img.px), 4):
         out.px[k] = img.px[k] * t[0] // 255
@@ -91,7 +98,16 @@ def _tinted(img, t):
 
 def match_duplicate(src, tgt, min_sim, ms_src=None, ms_tgt=None):
     """Is tgt a copy of the (larger) src: exact in 8 orientations, or resized / freely rotated / mirrored
-    (scale from alpha mass, angle from principal axes or every 10 deg, refined +-3 deg), or a tinted grey copy."""
+    (scale from alpha mass, angle from principal axes or every 10 deg, refined +-3 deg), or a tinted grey copy.
+    Remembered between runs (slyce_memo): the moments come from the same pixels, so the two digests decide it."""
+    key = "dup|%s|%s|%r" % (src.digest(), tgt.digest(), min_sim)
+    hit, res = M.get(key)
+    if hit:
+        return res
+    return M.put(key, _match_duplicate(src, tgt, min_sim, ms_src, ms_tgt))
+
+
+def _match_duplicate(src, tgt, min_sim, ms_src=None, ms_tgt=None):
     ms, scx, scy, saxis, saniso = ms_src or I.moments(src)
     mt, tcx, tcy, taxis, taniso = ms_tgt or I.moments(tgt)
     if ms <= 0 or mt <= 0:
@@ -119,24 +135,32 @@ def match_duplicate(src, tgt, min_sim, ms_src=None, ms_tgt=None):
         else:
             cands += [(a, flip) for a in range(0, 360, 10)]
 
-    def err(angle, sc_small, sc_full, flip):
-        ox, oy = _offset((scx, scy), (tcx, tcy), angle, sc_full, flip)
-        return _alpha_error(I.draw_transformed(small_s, angle, sc_small, flip, qtw, qth, ox * quick, oy * quick), small_t)
+    def errs(tries):
+        """The alpha error of each (angle, small scale, full scale, flip) try, in order."""
+        params = []
+        for angle, sc_small, sc_full, flip in tries:
+            ox, oy = _offset((scx, scy), (tcx, tcy), angle, sc_full, flip)
+            params.append((angle, sc_small, flip, ox * quick, oy * quick))
+        if F.ENABLED:
+            return F.draw_errors(small_s, params, qtw, qth, small_t)
+        return [_alpha_error(I.draw_transformed(small_s, p[0], p[1], p[2], qtw, qth, p[3], p[4]), small_t) for p in params]
 
     best = None
-    for angle, flip in cands:
-        e = err(angle, small_scale, scale, flip)
+    tries = [(angle, small_scale, scale, flip) for angle, flip in cands]
+    for (angle, _, _, flip), e in zip(tries, errs(tries)):
         if best is None or e < best[0]:
             best = (e, angle, scale, flip)
     _, coarse, _, bflip = best
+    tries = []
     a = coarse - 3
     while a <= coarse + 3.001:
         for f in (0.98, 1.0, 1.02):
             s = min(1.0, scale * f)
-            e = err(a, small_scale * s / scale, s, bflip)
-            if e < best[0]:
-                best = (e, a, s, bflip)
+            tries.append((a, small_scale * s / scale, s, bflip))
         a += 0.5
+    for (a, _, s, _), e in zip(tries, errs(tries)):
+        if e < best[0]:
+            best = (e, a, s, bflip)
     _, angle, bscale, flip = best
     ox, oy = _offset((scx, scy), (tcx, tcy), angle, bscale, flip)
     drawn = I.draw_transformed(src, angle, bscale, flip, tgt.w, tgt.h, ox, oy)
@@ -172,16 +196,88 @@ def _expand_like(sp, w, h):
 
 
 def _dedupe(cands, rules=None):
+    """10.3 and SLYCE's merges, in order: smart object copies exported in parts, whole images that copy
+    a larger one, identical gradient boxes, identical sliced sprites, whole boxes a sliced sprite draws, rule `reuse`.
+    Each sets c["dup"] on the copies it finds."""
+    _part_set_copies(cands)
+    _shadow_copies(cands)
+    _whole_copies(cands)
+    _gradient_box_copies(cands)
+    sliced = _sliced_copies(cands)
+    _drawn_by_sliced(cands, sliced)
+    _named_source(cands)
+    _rule_reuse(cands)
+
+
+def _wanted(c, reuse_targets):
+    """2: other layers' rule `reuse` names it; 1: a rename rule names it; 0: it carries the PSD's own name."""
+    if c["el"]["name"].lower() in reuse_targets:
+        return 2
+    return 1 if c["el"].get("renamed") else 0
+
+
+def _named_source(cands):
+    """The automatic finders keep the largest or first copy as the source, whatever its name. When an exact copy
+    of it (same size, upright, not mirrored, a pixel match) is the one the person named (rename rule, or the
+    target of rule `reuse`), that copy becomes the source instead: same pixels, the person's name."""
+    reuse_targets = set(str(c["el"].get("reuse")).lower() for c in cands if c["el"].get("reuse"))
+    by_name = dict((c["el"]["name"], c) for c in cands)
+    groups = {}
+    for c in cands:
+        d = c["dup"]
+        if d and d.get("source") in by_name:
+            groups.setdefault(d["source"], []).append(c)
+    for src_name, copies in groups.items():
+        src = by_name[src_name]
+        if src["dup"]:
+            continue
+        exact = [c for c in copies if (c["dup"].get("scale") or 1.0) == 1.0 and not (c["dup"].get("angle") or 0)
+                 and not c["dup"].get("flip")]
+        best = max(exact, key=lambda c: _wanted(c, reuse_targets), default=None)
+        if best is None or _wanted(best, reuse_targets) <= _wanted(src, reuse_targets):
+            continue
+        if not best["sprites"] or [s["img"].digest() for s in best["sprites"]] != [s["img"].digest() for s in src["sprites"]] \
+                or [s["borders"] for s in best["sprites"]] != [s["borders"] for s in src["sprites"]]:
+            continue   # only an identical sprite may take over: the export stays the same pixels
+        moved = dict(best["dup"], source=best["el"]["name"], transform="id")
+        best["dup"] = None
+        src["dup"] = dict(moved)
+        for c in copies:
+            if c is not best:
+                c["dup"]["source"] = best["el"]["name"]
+
+
+def _shadow_copies(cands):
+    """White drop shadows (rule of Ali's) merge only with the same shadow: same size, pixels within 8 levels.
+    Each copy keeps its own colour and opacity in the manifest."""
+    sources = []
+    # The shadow of the object the others reuse comes first, then one whose object the person named, so the
+    # shared shadow carries that name.
+    reuse_targets = set(str(c["el"].get("reuse")).lower() for c in cands if c["el"].get("reuse"))
+    rank = lambda c: 0 if str(c["el"]["shadowOf"].get("of")).lower() in reuse_targets else (1 if c["el"].get("renamed") else 2)
+    for c in sorted((c for c in cands if c["el"].get("shadowOf")), key=rank):
+        if not c["el"].get("shadowOf") or len(c["sprites"]) != 1:
+            continue
+        img = c["sprites"][0]["img"]
+        for s in sources:
+            simg = s["sprites"][0]["img"]
+            if (simg.w, simg.h) == (img.w, img.h) and I.max_difference(simg, img) <= 8:
+                c["dup"] = {"source": s["el"]["name"], "match": "shadow", "transform": "id", "scale": 1.0, "angle": 0,
+                            "flip": False, "similarity": 1.0, "review": False}
+                break
+        else:
+            sources.append(c)
+
+
+def _part_set_copies(cands):
+    """Copies of one smart object (or look-alike groups) exported in parts: one keeps its parts, the others reuse them."""
     # Copies of one smart object exported in parts (a title on two artboards): the largest keeps its parts,
     # the others reuse them (10.3 rule 1, transform from the PSD).
     groups = {}
-    loose = []
     for c in cands:
         so = c["el"].get("smartObject") or {}
         if c["el"].get("parts") and so.get("placedId"):
             groups.setdefault(so["placedId"], []).append(c)
-        elif c["el"].get("parts"):
-            loose.append(c)
     # Separate smart objects or groups that look the same (a title placed on each artboard of one feature):
     # merged when their whole renders match (10.3 rule 3), so their parts export once.
     keys = list(groups.keys())
@@ -208,13 +304,16 @@ def _dedupe(cands, rules=None):
                         "scale": round((b.get("scaleX") or 1) / float(a.get("scaleX") or 1), 4),
                         "flip": bool(a.get("flipped")) != bool(b.get("flipped")), "similarity": 1.0,
                         "transform": "reuses the parts of %s" % src["el"]["name"], "review": False}
+
+
+def _whole_copies(cands):
     """10.3: whole images of art and box elements that copy a larger one reuse its sprite. Copies of one
     smart object are always compared; other pairs are shortlisted by their radial shape profile.
     SLYCE also merges sliced sprites whose collapsed pixels are identical."""
     items = []
     for c in cands:
         if c["treatment"] == "whole" and len(c["sprites"]) == 1 and c["role"] in ("art", "box", "composed") \
-                and not c["el"].get("parts") and not c["sprites"][0]["background"]:
+                and not c["el"].get("parts") and not c["sprites"][0]["background"] and not c["el"].get("shadowOf"):
             img = c["sprites"][0]["img"]
             c["_moments"] = I.moments(img)
             c["_mass"] = c["_moments"][0]
@@ -228,6 +327,8 @@ def _dedupe(cands, rules=None):
         so = (c["el"].get("smartObject") or {}).get("placedId")
         found = None
         for s in sources:
+            if c["el"].get("noReuse") or s["el"].get("noReuse"):
+                continue   # rule noReuse wins over everything, smart object copies included (a different baked glow)
             same = so is not None and so == (s["el"].get("smartObject") or {}).get("placedId")
             if same:
                 # 10.3 rule 1: copies of one smart object are certain; the transform comes from the PSD's matrices.
@@ -239,8 +340,8 @@ def _dedupe(cands, rules=None):
                              "angle": round(angle, 2), "flip": flip,
                              "transform": ("mirrored, " if flip else "") + "rotated %.1f deg" % angle, "similarity": 1.0})
                 break
-            if c["el"].get("noReuse") or s["el"].get("noReuse") or c["_soft"] or s["_soft"]:
-                continue   # rule noReuse; soft blurred blobs fool SSIM, so they only merge as smart object copies
+            if c["_soft"] or s["_soft"]:
+                continue   # soft blurred blobs fool SSIM, so they only merge as smart object copies
             if not same:
                 if sum(abs(a - b) for a, b in zip(s["_profile"], c["_profile"])) > PROFILE_DISTANCE:
                     continue
@@ -260,6 +361,10 @@ def _dedupe(cands, rules=None):
         m["source"] = s["el"]["name"]
         m["review"] = m["similarity"] < DUP_AUTO
         c["dup"] = m
+
+
+def _gradient_box_copies(cands):
+    """Identical gradient boxes share one frame sprite."""
     # Identical gradient boxes (same frame pixels and borders, same Gradient2 keys) share one frame sprite.
     gb = {}
     for c in cands:
@@ -272,6 +377,10 @@ def _dedupe(cands, rules=None):
             c["dup"] = {"source": gb[key], "match": "gradient box", "transform": "id", "scale": 1.0, "similarity": 1.0, "review": False}
         else:
             gb[key] = c["el"]["name"]
+
+
+def _sliced_copies(cands):
+    """Sliced sprites with identical collapsed pixels and borders share one; returns the sliced sources."""
     seen = {}
     sliced = []
     for c in cands:
@@ -284,6 +393,11 @@ def _dedupe(cands, rules=None):
         else:
             seen[key] = c["el"]["name"]
             sliced.append(c)
+    return sliced
+
+
+def _drawn_by_sliced(cands, sliced):
+    """A whole box that a sliced sprite draws exactly at its size reuses it."""
     # A whole box that a sliced sprite draws exactly at its size (the same pill at another width) reuses it.
     for c in cands:
         if c["dup"] or c["treatment"] != "whole" or len(c["sprites"]) != 1 or c["role"] not in ("box", "art"):
@@ -295,6 +409,10 @@ def _dedupe(cands, rules=None):
                 c["dup"] = {"source": s["el"]["name"], "match": "sliced", "transform": "drawn sliced at %dx%d" % (img.w, img.h),
                             "scale": 1.0, "similarity": 1.0, "review": False}
                 break
+
+
+def _rule_reuse(cands):
+    """Rule `reuse`: the person decided these look the same."""
     # Rule `reuse`: the person decided these look the same; use the best transform found, whatever its score.
     by_name = dict((c["el"]["name"].lower(), c) for c in cands)
     for c in cands:
@@ -332,13 +450,18 @@ def _dedupe(cands, rules=None):
         c["dup"] = m
 
 
+def sprite_names(el):
+    """Every name an element can export under: itself, its parts and its states."""
+    return [el["name"]] + [p["name"] for p in el.get("parts") or []] + [s["name"] for s in el.get("states") or []]
+
+
 GENERIC_NAME = re.compile(r"^(group|layer|rectangle|rect|shape|ellipse|image|vector|path|polygon|line|smart-object|untitled)(-?\d+)*(-copy)?(-?\d+)*$", re.I)
 
 
 def name_copies(cands):
     """A copy that reuses another sprite and still carries a raw layer name (`Group-3`, `Layer-12`) is named
     after its source (`Calendar-Ring-2`), so no Photoshop name reaches the manifest. A rename rule always wins."""
-    taken = set(c["el"]["name"].lower() for c in cands)
+    taken = set(n.lower() for c in cands for n in sprite_names(c["el"]))
     for c in cands:
         el, dup = c["el"], c["dup"]
         if not dup or el.get("renamed") or dup.get("sourceExport") or not GENERIC_NAME.match(el["name"]):

@@ -10,7 +10,7 @@ Give Claude a PSD and say "slice this PSD" (or "export the assets from this PSD"
 
 - **copies** the PSD (the original is never opened) and reads every layer in the open Photoshop, including hidden layers inside smart objects;
 - **plans** with a planner agent that thinks like the artist and the Unity developer: semantic `Role-Variant` names, the background baked as one image, hidden states (locked, grey, socket, lit), pieces grouped for animation (tree tiers), headroom for art that animates bigger, what to ignore (references, mockups, paint-overs);
-- **exports** with FUZIO's slicing rules: square power-of-two sprites (32 to 1024 px, title 512, background 2048 x 2048), flat boxes as tinted fills, 9-slice / 3-slice / gradient boxes / header splits, fill bars rounded at both ends, duplicates reused even when resized, rotated or mirrored, rotated smart objects exported upright with rotation and pivot for Unity;
+- **exports** with FUZIO's slicing rules: square power-of-two sprites (32 to 1024 px, title 512, background 2048 x 2048), flat boxes as tinted fills, 9-slice / 3-slice / gradient boxes (gradients running 256 px or more; shorter ones stay baked in the sprite) / header splits, fill bars rounded at both ends, duplicates reused even when resized, rotated or mirrored, rotated smart objects exported upright with rotation and pivot for Unity;
 - **skips and lists** what an engine should rebuild: text (font, size, colour), glows, shadows and particles, hidden and covered layers;
 - **reviews** with a reviewer agent against the PSD composite and the rules, with rule fixes applied and the export re-run at most 3 times (the goal is one) before asking you;
 - writes `manifest.json`, a `review.html` sheet and `timings.jsonl`, remembers your corrections per PSD in `slyce_rules.json`, and re-renders only what changed.
@@ -55,6 +55,7 @@ After changing SLYCE's scripts, check that already exported PSDs still come out 
 python scripts/slyce.py test                          # the PSDs in tests/cases.json (copy tests/cases.example.json)
 python scripts/slyce.py test --psd "D:/UI/Popup.psd"  # one PSD
 python scripts/slyce.py test --save                   # accept the current result as the new baseline
+python tests/test_offline.py                          # no Photoshop, no PSD: made-up images (numpy vs pure, slicing, names, rules)
 ```
 
 It re-plans and re-processes from the latest analysis and the render cache into a temp folder and lists every sprite, duplicate, tinted fill or skip that changed. The baseline lives in `<output>/.slyce/baseline.json`.
@@ -67,4 +68,4 @@ Ali's export rules (naming, sizes, families, backgrounds, states) are in [refere
 
 Each manifest element lists `decisions` (why it got its treatment) and `rules` (the `slyce_rules.json` entries that matched it); the review page shows both when you hover a sprite.
 
-See [SKILL.md](SKILL.md) for the workflow, [reference/rules.md](reference/rules.md) for every rule and threshold, and [agents/](agents/) for the planner and reviewer.
+See [SKILL.md](SKILL.md) for the workflow, [reference/decisions.md](reference/decisions.md) for what SLYCE decides, [reference/rules.md](reference/rules.md) for every rule and threshold, [reference/layout.md](reference/layout.md) for the folders, and [agents/](agents/) for the planner and reviewer.
