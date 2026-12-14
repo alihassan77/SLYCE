@@ -36,7 +36,7 @@
   review.html        the review sheet
   slyce_rules.json   per-PSD rules (created on the first run)
   .slyce/runs/       last 3 runs: psd_copy, tree.json, thumbs/, composite.png, plan.json, renders.json
-  .slyce/cache/      rendered elements by content signature
+  .slyce/cache/      rendered elements by content signature; _results.json keeps slicing and duplicate results for re-runs
   .slyce/log.txt     every progress line of the last command (per element)
   .slyce/plan_brief.md, plan_sheet-<n>.png + plan_sheet.json      for the planner (6 x 6 per page)
   .slyce/review_sheet-<n>.png + review_sheet.json, review_round<N>.md   for the reviewer
