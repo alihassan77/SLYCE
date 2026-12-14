@@ -70,6 +70,10 @@ def _write(cands, result, out_dir, prev, min_size, max_size, load, log, artboard
         entry = {"name": el["name"], "layerId": el["layerId"], "path": el["path"], "role": c["role"], "treatment": c["treatment"],
                  "placed": c["placed"], "decisions": c["decisions"] + el.get("notes", []), "rules": el.get("rules", []),
                  "review": c["review"], "sprites": []}
+        if el.get("shadowOf"):
+            entry["shadowOf"] = el["shadowOf"]     # white sprite: tint it with this colour and opacity in Unity
+        if el.get("shadowSprite"):
+            entry["shadow"] = el["shadowSprite"]
         _list_kit_and_gradient(c, el, result, by_name)
         if c["dup"]:
             _list_duplicate(c, el, entry, result, by_name)
@@ -131,6 +135,10 @@ def _list_duplicate(c, el, entry, result, by_name):
     its own pivot and upright rect) and as an element with treatment duplicate."""
     d = dict(name=el["name"], layerId=el["layerId"], path=el["path"], placed=c["placed"])
     d.update(c["dup"])
+    if el.get("shadowOf"):
+        d["shadowOf"] = el["shadowOf"]
+    if el.get("shadowSprite"):
+        d["shadow"] = el["shadowSprite"]
     if d.get("angle") is not None:
         a = d["angle"] % 360
         d["rotation"] = round(a - 360 if a > 180 else a, 2)   # signed, like sprites' `rotation`

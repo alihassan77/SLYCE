@@ -37,7 +37,7 @@ Radial and angle gradients are exported (FUZIO rebuilds radial looks from soft c
 
 ## Planning for future use
 
- (the planner decides, the reviewer checks): `headroom` renders animating art (active collectibles, rewards) from its smart object at up to 2x its placed size; `states` exports states hidden inside smart objects (a light's lit glow); `parts` splits pieces the artist grouped for animation (tree tiers); `unpack` converts a smart object that holds a whole section (list rows, a tab bar) into ordinary layers in SLYCE's copy, so its pieces are planned one by one. `tree.json` lists every layer inside each smart object, hidden ones too (`smartObject.contents`).
+ (the planner decides, the reviewer checks): `headroom` renders animating art (active collectibles, rewards) from its smart object at up to 2x its placed size; `states` exports states hidden inside smart objects (a light's lit glow); `parts` splits pieces the artist grouped for animation (tree tiers); coloured drop shadows on art become separate white `-Shadow` sprites that Unity tints (black ones stay baked; `bakeShadow`); `unpack` converts a smart object that holds a whole section (list rows, a tab bar) into ordinary layers in SLYCE's copy, so its pieces are planned one by one. `tree.json` lists every layer inside each smart object, hidden ones too (`smartObject.contents`).
 
 ## Sizing (9.8)
 

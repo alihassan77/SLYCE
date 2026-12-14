@@ -351,6 +351,10 @@ def render_specs(plan, tree, run):
     for el in plan["elements"]:
         spec = {"key": el["key"], "layerIds": el["layerIds"], "hide": el["hide"], "variant": el["variant"], "smartObject": None,
                 "show": el.get("show") or []}
+        if el.get("noShadow"):
+            spec["noShadow"] = el["layerId"]          # rendered without its drop shadow (exported on its own)
+        if el.get("variant") == "shadow":
+            spec["hideEffects"] = el.get("hideEffects") or []
         specs.append((spec, members(el["layerIds"] + el["hide"])))
         # Gradient box candidates: the frame (or style) and the fill renders of the element's own layer.
         for v in el.get("extras") or []:
@@ -398,7 +402,7 @@ def render_specs(plan, tree, run):
 def _copy_key(spec, ids, by_id, doc, run):
     """(key, (x, y)) for a plain render of one smart object whose pixels depend only on its source and look,
     so another layer with the same key renders the same pixels moved by whole pixels; else None."""
-    if spec["variant"] != "full" or spec.get("hide") or spec.get("show") or spec.get("upright") or len(ids) != 1:
+    if spec["variant"] != "full" or spec.get("hide") or spec.get("show") or spec.get("upright") or spec.get("noShadow") or len(ids) != 1:
         return None
     if spec["layerIds"] != ids:
         return None
@@ -452,6 +456,10 @@ def cmd_export(ctx, run, full, timeout):
                 job_el["soRender"] = s["soRender"]
             if s.get("upright"):
                 job_el["upright"] = s["upright"]
+            if s.get("noShadow"):
+                job_el["noShadow"] = s["noShadow"]
+            if s.get("variant") == "shadow":
+                job_el["hideEffects"] = s.get("hideEffects") or []
             todo.append(job_el)
     done = None
     if todo:

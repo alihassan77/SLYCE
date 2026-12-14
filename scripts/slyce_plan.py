@@ -15,6 +15,7 @@ ART_HINTS = ["chest", "character", "char", "logo", "gift", "coin", "gem", "icon"
              "box", "crate", "trophy", "reward", "item", "prop"]
 RENDERABLE = {"pixel", "shape", "smartObject", "fill", "video", "3d"}
 # Name words of UI pieces that are box-like (sliced, flat or gradient boxes) rather than art.
+SHADOW_BLACK = 0x30   # a drop shadow no channel of which is above this counts as black and stays baked
 BOX_HINTS = ["btn", "button", "bar", "frame", "panel", "box", "bg", "background", "popup", "banner", "ribbon", "tab",
              "slot", "fill", "plate", "board", "card", "header", "pill", "rect", "rectangle", "rounded", "base", "window"]
 # Name words of overlays added on top of a background (shine, sparkles, particles): pulled out of the
@@ -407,7 +408,46 @@ class Planner(object):
                 self.names.pop(part["name"].lower(), None)   # never exported: the name is free again
             el["parts"] = []
         self.elements.append(el)
+        self.shadow_split(el, layer)
         return el
+
+    def shadow_split(self, el, layer):
+        """Ali: an object's coloured drop shadow ships as its own white sprite (<Name>-Shadow), so Unity tints it
+        and sets its alpha per placement; the object is rendered without it. A black shadow stays baked: black
+        with alpha works on any surface. Only for art layers (not groups, boxes, titles or backgrounds) with one
+        drop shadow, rendered as placed."""
+        if el["role"] not in ("art", "composed") or layer["kind"] == "group" or el.get("uprightRender") \
+                or el.get("show") or self.rules.matches("bakeShadow", layer):
+            return
+        fx = [e for e in layer.get("effects") or [] if (e.get("params") or {}).get("enabled", True)]
+        drops = [e for e in fx if e["type"] == "dropShadow"]
+        if len(drops) != 1:
+            return
+        p = drops[0].get("params") or {}
+        col = str(p.get("color") or "#000000")
+        try:
+            rgb = [int(col[i:i + 2], 16) for i in (1, 3, 5)]
+        except ValueError:
+            return
+        if max(rgb) <= SHADOW_BLACK:
+            el["notes"].append("drop shadow %s is black: kept in the sprite (black with alpha works on any surface)" % col)
+            return
+        val = lambda k: (p.get(k) or {}).get("value") if isinstance(p.get(k), dict) else p.get(k)
+        info = {"of": el["name"], "color": col.upper(), "opacity": val("opacity"), "blend": p.get("mode"),
+                "distance": val("distance"), "angle": val("localLightingAngle"), "size": val("blur"), "spread": val("chokeMatte")}
+        el["noShadow"] = True
+        key = el["key"] + ".sh"
+        sh = dict(el)
+        sh.update({"key": key, "name": self.unique(el["name"] + "-Shadow", key), "renamed": False, "layerIds": [layer["id"]],
+                   "hide": [], "show": [], "variant": "shadow", "noShadow": False, "parts": [], "states": [], "extras": [],
+                   "mergeWith": [], "smartObject": None, "hires": None, "uprightRender": None, "family": None,
+                   "keep": True, "noSlice": True, "noReuse": False, "reuse": None, "role": "art", "shadowOf": info,
+                   "hideEffects": sorted(set(e.get("psKey") or e["type"] for e in fx if e["type"] != "dropShadow")),
+                   "notes": ["the drop shadow of %s alone, exported white at full strength: Unity tints it %s at %s%% opacity (Ali)"
+                             % (el["name"], info["color"], info["opacity"])]})
+        el["shadowSprite"] = sh["name"]
+        el["notes"].append("coloured drop shadow %s exported separately as white %s (Ali)" % (col, sh["name"]))
+        self.elements.append(sh)
 
     def smart_extras(self, el, layer):
         """Headroom (a sharper render from the smart object's contents) and states hidden inside it."""

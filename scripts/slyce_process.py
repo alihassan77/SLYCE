@@ -109,6 +109,19 @@ def _clip(img, x, y, rect):
     return out, x0 + tx, y0 + ty
 
 
+def white_shadow(img, opacity):
+    """A drop shadow rendered alone becomes white at full strength (Ali): alpha divided by the effect's opacity,
+    so Unity's colour (the shadow's own colour and opacity, in the manifest) gives back the PSD's look."""
+    k = 100.0 / float(opacity) if opacity else 1.0
+    px = bytearray(img.px)
+    for i in range(0, len(px), 4):
+        a = px[i + 3]
+        if a:
+            px[i] = px[i + 1] = px[i + 2] = 255
+            px[i + 3] = min(255, int(round(a * k)))
+    return P.Img(img.w, img.h, px)
+
+
 def process(plan, renders, out_dir, rules, log=print, clean=False):
     """renders: key -> {'file', 'bounds'} or {'error'}; extra renders are '<key>:<variant>'."""
     min_size = int(rules.get("minSize"))
@@ -169,6 +182,8 @@ def process(plan, renders, out_dir, rules, log=print, clean=False):
         if img is None:
             skip(el, "covered", "nothing visible on its artboard")
             continue
+        if el.get("shadowOf"):
+            img = white_shadow(img, el["shadowOf"].get("opacity"))
         if max(img.alpha()) < 16 or img.w * img.h <= 4:
             skip(el, "empty", "stray pixels (%dx%d px, nearly invisible)" % (img.w, img.h))
             continue

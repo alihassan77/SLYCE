@@ -200,6 +200,7 @@ def _dedupe(cands, rules=None):
     a larger one, identical gradient boxes, identical sliced sprites, whole boxes a sliced sprite draws, rule `reuse`.
     Each sets c["dup"] on the copies it finds."""
     _part_set_copies(cands)
+    _shadow_copies(cands)
     _whole_copies(cands)
     _gradient_box_copies(cands)
     sliced = _sliced_copies(cands)
@@ -246,6 +247,24 @@ def _named_source(cands):
                 c["dup"]["source"] = best["el"]["name"]
 
 
+def _shadow_copies(cands):
+    """White drop shadows (rule of Ali's) merge only with the same shadow: same size, pixels within 8 levels.
+    Each copy keeps its own colour and opacity in the manifest."""
+    sources = []
+    for c in cands:
+        if not c["el"].get("shadowOf") or len(c["sprites"]) != 1:
+            continue
+        img = c["sprites"][0]["img"]
+        for s in sources:
+            simg = s["sprites"][0]["img"]
+            if (simg.w, simg.h) == (img.w, img.h) and I.max_difference(simg, img) <= 8:
+                c["dup"] = {"source": s["el"]["name"], "match": "shadow", "transform": "id", "scale": 1.0, "angle": 0,
+                            "flip": False, "similarity": 1.0, "review": False}
+                break
+        else:
+            sources.append(c)
+
+
 def _part_set_copies(cands):
     """Copies of one smart object (or look-alike groups) exported in parts: one keeps its parts, the others reuse them."""
     # Copies of one smart object exported in parts (a title on two artboards): the largest keeps its parts,
@@ -290,7 +309,7 @@ def _whole_copies(cands):
     items = []
     for c in cands:
         if c["treatment"] == "whole" and len(c["sprites"]) == 1 and c["role"] in ("art", "box", "composed") \
-                and not c["el"].get("parts") and not c["sprites"][0]["background"]:
+                and not c["el"].get("parts") and not c["sprites"][0]["background"] and not c["el"].get("shadowOf"):
             img = c["sprites"][0]["img"]
             c["_moments"] = I.moments(img)
             c["_mass"] = c["_moments"][0]
