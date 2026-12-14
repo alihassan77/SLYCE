@@ -11,8 +11,8 @@ import re
 DEFAULT_FX_NAMES = ["glow", "shine", "shiny", "light", "lights", "ray", "rays", "sunburst", "burst", "sparkle",
                     "sparkles", "particle", "particles", "flare", "bloom", "fx", "vfx", "confetti", "twinkle", "glitter"]
 
-DEFAULTS = {
-    "_help": {
+# What each key means: `slyce.py rule help [key]` prints it. Kept here, not in every slyce_rules.json.
+HELP = {
         "patterns": "Layer path 'Group/Sub/Layer' (case-insensitive, * and ? wildcards), a bare layer name, or 'id:123'.",
         "ignore": "Never export these layers (and nothing inside an ignored group).",
         "keep": "Always export these, even when SLYCE would skip them as glow/fx, flat kit shape, covered, mockup or behind the background.",
@@ -45,7 +45,9 @@ DEFAULTS = {
         "fxNames": "Name words that mark glow/particle/light layers (skipped unless kept).",
         "minSize / maxSize": "Square power-of-two sprite sizes allowed (FUZIO 9.8: 32..1024; the title is at most 512).",
         "keepRuns": "How many runs (tree, thumbnails, plan) to keep in .slyce/runs; only the latest keeps its PSD copy."
-    },
+}
+
+DEFAULTS = {
     "ignore": [],
     "keep": [],
     "box": [],
@@ -235,12 +237,12 @@ def load(out_dir, create=True):
                          "Btn-Close): %s" % (path, "; ".join(bad)))
     if data.get("schema", 1) < 2:
         # Rules files from SLYCE 0.1 carried the old 128..512 default sizes; FUZIO's 32..1024 replace them
-        # (sizes someone set by hand are kept). The help text is refreshed too.
+        # (sizes someone set by hand are kept).
         if data.get("minSize") == 128:
             data["minSize"] = DEFAULTS["minSize"]
         if data.get("maxSize") == 512:
             data["maxSize"] = DEFAULTS["maxSize"]
-        data["_help"] = DEFAULTS["_help"]
+        data.pop("_help", None)   # the help lives in SLYCE now: `slyce.py rule help`
         for k in ("box", "art", "title"):
             data.setdefault(k, [])
         data.setdefault("reuse", {})
@@ -251,4 +253,149 @@ def load(out_dir, create=True):
             json.dump(data, f, indent=2)
     merged = dict(DEFAULTS)
     merged.update(data)
+    merged.pop("_help", None)
     return Rules(merged)
+
+
+# ---------- `slyce.py rule`: change slyce_rules.json one entry at a time, checked ----------
+
+NAMED_LISTS = ("sameSize", "sameCanvas")              # family name -> [patterns]
+OBJECT_VALUES = ("states",)                            # pattern -> JSON object
+
+
+def _key(key):
+    if key in DEFAULTS and key != "schema":
+        return key
+    import difflib
+    near = difflib.get_close_matches(key or "", [k for k in DEFAULTS if k != "schema"], 3)
+    raise SystemExit("Unknown rule %s%s. `slyce.py rule help` lists them." % (
+        json.dumps(key), " (did you mean %s?)" % " or ".join(near) if near else ""))
+
+
+def _parse(v):
+    try:
+        return json.loads(v)
+    except (TypeError, ValueError):
+        return v
+
+
+def _apply(data, action, key, pattern=None, value=None):
+    """One change to the rules dict; returns a short description of it, or None when nothing changed."""
+    key = _key(key)
+    kind = type(DEFAULTS[key])
+    if action == "set" or kind in (int, float, bool):
+        if action not in ("set", "add"):
+            raise SystemExit("%s is a single value: use `rule set %s <value>`" % (key, key))
+        v = _parse(pattern if value is None else value)
+        if kind is list:
+            v = v if isinstance(v, list) else [v]
+        if type(DEFAULTS[key]) in (int, float) and (isinstance(v, bool) or not isinstance(v, (int, float))):
+            raise SystemExit("%s must be a number, not %s" % (key, json.dumps(v)))
+        if kind is bool and not isinstance(v, bool):
+            raise SystemExit("%s must be true or false, not %s" % (key, json.dumps(v)))
+        if kind is dict and not isinstance(v, dict):
+            raise SystemExit("%s must be a JSON object" % key)
+        if data.get(key) == v:
+            return None
+        data[key] = v
+        return "%s = %s" % (key, json.dumps(v))
+    if pattern is None:
+        raise SystemExit("rule %s %s needs a pattern" % (action, key))
+    cur = data.setdefault(key, [] if kind is list else {})
+    if kind is list:
+        if action == "add":
+            if pattern in cur:
+                return None
+            cur.append(pattern)
+            return "%s += %s" % (key, json.dumps(pattern))
+        if pattern not in cur:
+            raise SystemExit("%s has no %s" % (key, json.dumps(pattern)))
+        cur.remove(pattern)
+        return "%s -= %s" % (key, json.dumps(pattern))
+    if key in NAMED_LISTS:   # rule add sameSize Boosters "Booster*"
+        if action == "add":
+            if value is None:
+                raise SystemExit("rule add %s <family> <pattern>" % key)
+            fam = cur.setdefault(pattern, [])
+            vals = value if isinstance(value, list) else [value]
+            new = [v for v in vals if v not in fam]
+            fam.extend(new)
+            return "%s.%s += %s" % (key, pattern, json.dumps(new)) if new else None
+        if pattern not in cur:
+            raise SystemExit("%s has no family %s" % (key, json.dumps(pattern)))
+        if value is None:
+            del cur[pattern]
+            return "%s -= %s" % (key, json.dumps(pattern))
+        cur[pattern] = [v for v in cur[pattern] if v != value]
+        return "%s.%s -= %s" % (key, pattern, json.dumps(value))
+    if action == "add":
+        if value is None:
+            raise SystemExit("rule add %s <pattern> <value>" % key)
+        v = _parse(value) if key in OBJECT_VALUES else value
+        if key in OBJECT_VALUES and not isinstance(v, dict):
+            raise SystemExit("%s values are JSON objects, e.g. %s" % (key, HELP.get(key, "")))
+        if cur.get(pattern) == v:
+            return None
+        cur[pattern] = v
+        return "%s[%s] = %s" % (key, json.dumps(pattern), json.dumps(v))
+    if pattern not in cur:
+        raise SystemExit("%s has no %s" % (key, json.dumps(pattern)))
+    del cur[pattern]
+    return "%s -= %s" % (key, json.dumps(pattern))
+
+
+def edit(out_dir, action, key=None, pattern=None, value=None, batch=None):
+    """`rule add|remove|set` on <out_dir>/slyce_rules.json. batch: a JSON object of many changes at once
+    ({"rename": {"id:1": "Btn-Play"}, "ignore": ["Ref*"], "minSize": 64}). Nothing is written unless every change
+    is valid. Returns {"changed": [...], "rules": path}."""
+    path = rules_path(out_dir)
+    load(out_dir)   # creates the file, checks it parses
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    changes = []
+    if batch is not None:
+        b = _parse(batch) if isinstance(batch, str) else batch
+        if not isinstance(b, dict):
+            raise SystemExit("--json must be a JSON object, e.g. {\"rename\": {\"id:12\": \"Btn-Play\"}}")
+        for k, v in b.items():
+            kind = type(DEFAULTS.get(_key(k)))
+            if action == "set" or kind not in (list, dict):
+                changes.append(_apply(data, "set", k, None, json.dumps(v)))
+            elif kind is list:
+                for p in v if isinstance(v, list) else [v]:
+                    changes.append(_apply(data, action, k, p))
+            else:
+                if not isinstance(v, dict):
+                    raise SystemExit("%s takes a JSON object of pattern -> value" % k)
+                for p, val in v.items():
+                    changes.append(_apply(data, action, k, p, json.dumps(val) if k in OBJECT_VALUES else val))
+    else:
+        changes.append(_apply(data, action, key, pattern, value))
+    bad = name_problems(data)
+    if bad:
+        raise SystemExit("Not saved: names that cannot be file names (only letters, digits and single hyphens, e.g. "
+                         "Btn-Close): %s" % "; ".join(bad))
+    changes = [c for c in changes if c]
+    data.pop("_help", None)
+    if changes:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    return {"changed": changes, "unchanged": not changes, "rules": path}
+
+
+def show(out_dir, key=None):
+    rules = load(out_dir).data
+    if key:
+        return {key: rules.get(_key(key))}
+    return dict((k, v) for k, v in rules.items() if v not in ([], {}) and (k not in DEFAULTS or v != DEFAULTS[k]))
+
+
+def help_text(key=None):
+    if key:
+        k = "minSize / maxSize" if key in ("minSize", "maxSize") else key
+        if k not in HELP:
+            _key(key)
+        return {key: HELP.get(k), "patterns": HELP["patterns"]}
+    return HELP

@@ -648,6 +648,17 @@ def main():
     t = sub.add_parser("test", parents=[common], help="re-process already exported PSDs without Photoshop and compare with a baseline")
     t.add_argument("--psd", action="append", help="PSD to test (repeatable; default: tests/cases.json)")
     t.add_argument("--save", action="store_true", help="accept this result as the new baseline")
+    r = sub.add_parser("rule", parents=[common], help="change slyce_rules.json one checked entry at a time",
+                       description="rule add <key> <pattern> [value] | rule remove <key> <pattern> [value] | "
+                                   "rule set <key> <value> | rule show [key] | rule help [key]; "
+                                   "--json '{\"rename\": {...}, \"ignore\": [...]}' adds many at once")
+    r.add_argument("action", choices=["add", "remove", "set", "show", "help"])
+    r.add_argument("key", nargs="?")
+    r.add_argument("pattern", nargs="?")
+    r.add_argument("value", nargs="?")
+    r.add_argument("--psd")
+    r.add_argument("--out", help="output folder (default: a folder named after the PSD, next to it)")
+    r.add_argument("--json", dest="batch", help="many changes at once, as one JSON object")
     for name in ("run", "redo", "analyse", "plan", "export", "process", "verify"):
         p = sub.add_parser(name, parents=[common])
         p.add_argument("--psd", required=True)
@@ -660,6 +671,20 @@ def main():
 
     if a.cmd == "check":
         print(json.dumps(cmd_check(min(a.timeout, 120)), indent=2))
+        return
+    if a.cmd == "rule":
+        if a.action == "help":
+            print(json.dumps(slyce_rules.help_text(a.key), indent=2))
+            return
+        if not a.psd:
+            raise SystemExit("rule %s needs --psd" % a.action)
+        out = Ctx(a.psd, a.out).out
+        if a.action == "show":
+            print(json.dumps(slyce_rules.show(out, a.key), indent=1))
+            return
+        if a.key is None and a.batch is None:
+            raise SystemExit("rule %s needs a key (or --json)" % a.action)
+        print(json.dumps(slyce_rules.edit(out, a.action, a.key, a.pattern, a.value, a.batch), indent=1))
         return
     if a.cmd == "test":
         import slyce_test
@@ -747,7 +772,7 @@ if __name__ == "__main__":
     except SystemExit as e:
         if e.code not in (None, 0) and not isinstance(e.code, int):
             print(json.dumps({"error": str(e.code)}, indent=2))
-            log("SLYCE error: %s" % e.code)
+            log("SLYCE error: %s" % e.code, detail=True)   # on screen once: the JSON below
             sys.exit(1)
         raise
     except KeyboardInterrupt:
