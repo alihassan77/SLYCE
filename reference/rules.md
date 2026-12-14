@@ -130,7 +130,7 @@ Inside an object split into parts, a part with a same-size twin above it at the 
 
 ### Verify
 
-After every process step (`manifest.verify`): names follow Role-Variant, are unique and are no raw Photoshop names; every sprite file exists at the manifest's size, square power of two within minSize..maxSize (sliced sprites excepted), the title at most 512, the background `backgroundSize`; no stray PNG in `Sprites/`; element sprites and duplicate sources exist; every visible layer (or an ancestor) is an element, merged or hidden in one, a text, or a skip.
+After every process step (`manifest.verify`): names follow Role-Variant, are unique and are no raw Photoshop names; every sprite file exists at the manifest's size, square power of two within minSize..maxSize (sliced sprites excepted), the title at most 512, the background `backgroundSize`; no stray PNG in `Sprites/`; element sprites and duplicate sources exist; every visible layer (or an ancestor) is an element, merged or hidden in one, a text, or a skip. Rule checks (failures): art is never sliced, no two main sprites share pixels (fix: `reuse`), at most one background, nothing upscaled without headroom, nothing shrunk to fit a size (soft, headroom, family, part, state and over-cap sprites excepted). `verify.look` (not failures, for the reviewer's eyes): shown under 50 % of PSD size, a box of one flat colour, a glow/shine/particle name, a shadow sprite bigger than its object, states of one item on different canvases.
 
 ### Sizing (9.8)
 
@@ -148,7 +148,7 @@ Files are written only when their pixels changed (`status` new / changed / same)
 
 ## Render cache
 
-Each render's signature is the SHA-1 of its layer ids, variant, hidden layers and, for every layer involved (and everything inside groups), its properties from `tree.json` plus a hash of its 256 px thumbnail's pixels. Unchanged signatures are not rendered again; `--full` ignores the cache. Cache files not used by a kept run are deleted.
+Each render's signature is the SHA-1 of its layer ids, variant, hidden layers and, for every layer involved (and everything inside groups), its properties from `tree.json` plus a hash of its 256 px thumbnail's pixels. Analyse makes thumbnails only where they are needed: no part thumbnails, none for plain visible text without effects (unless a `title` rule exists; its settings describe it), and thumbnails of hidden layers inside a smart object only when the last plan rendered it from its contents (states, headroom); a render from contents whose hidden layers have no thumbnail is cached for that analyse run only. Unchanged signatures are not rendered again; `--full` ignores the cache. Cache files not used by a kept run are deleted.
 
 Smart object copies render once: a plain render of a smart object (no hidden or shown layers, not turned upright, no mask, no smart filters, wholly on the canvas) whose source, size, turn, look (opacity, fill, blend, effects), fraction of a pixel and thumbnail match an earlier one reuses that render moved by whole pixels (`renders.json` `copyOf`). Analysis does the same for thumbnails. Checked on the test PSDs: every such copy's own render was pixel-identical.
 

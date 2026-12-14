@@ -13,7 +13,7 @@ SKILL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOUSE_RULES = os.path.join(SKILL, "reference", "house_rules.md")
 GLOSSARY = "slyce_glossary.md"   # a game's naming words, written by Ali; looked up next to the PSD and 3 folders up
 
-DEEP = 2          # smart-object contents shown this many levels deep (hidden layers always shown)
+DEEP = 1          # smart-object contents shown this many levels deep (hidden layers below are always named)
 MANY = 12         # a group inside a smart object with more children than this is summarised
 
 
@@ -78,8 +78,15 @@ def _contents(lines, contents, indent):
         if not items:
             return
         if depth > DEEP or len(items) > MANY:
-            hidden = [c for c in items if not c.get("ownVisible", c.get("visible", True))]
-            lines.append("%s- (%d layers%s)" % ("  " * (indent + depth), len(items),
+            # Every hidden layer below, at any depth (states for `states`), by id and name.
+            hidden, stack, n = [], list(items), 0
+            while stack:
+                c = stack.pop(0)
+                n += 1
+                if not c.get("ownVisible", c.get("visible", True)):
+                    hidden.append(c)
+                stack.extend(kids.get(c["id"]) or [])
+            lines.append("%s- (%d layers%s)" % ("  " * (indent + depth), n,
                                                  ", hidden: " + ", ".join("#%d %s" % (c["id"], c["name"]) for c in hidden) if hidden else ""))
             return
         for c in items:

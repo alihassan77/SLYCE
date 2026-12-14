@@ -6,7 +6,12 @@ Checks what a script can check, so the reviewer agent only spends time on what n
   `Sprites/`;
 - sizes: square power-of-two textures within minSize..maxSize, the title at most 512, the background its own size;
 - links: every element's sprites, every duplicate's source exist;
-- coverage: every visible layer of the PSD is accounted for (an element, part of one, a text or a skip with a reason).
+- coverage: every visible layer of the PSD is accounted for (an element, part of one, a text or a skip with a reason);
+- rules: art never sliced, the same pixels never exported twice, at most one background, nothing upscaled beyond
+  headroom, nothing shrunk to fit a size (Ali).
+`look` lists what only eyes can judge, so the reviewer opens just those sprites: a heavy downscale, a sprite of one
+flat colour (a tinted fill held back?), a glow/shine/sparkle name, a shadow sprite bigger than its object, states of one
+item on different canvases.
 """
 import os
 import re
@@ -125,4 +130,73 @@ def verify(out_dir, manifest, plan=None, tree=None, rules=None):
                 p = layers.get(p.get("parentId"))
             if not ok:
                 issues.append("coverage: visible layer id:%d '%s' is in no sprite, text or skip" % (l["id"], "/".join(x for x in (l.get("path"), l["name"]) if x)))
-    return {"pass": not issues, "issues": issues}
+    look = []
+    _rule_checks(out_dir, manifest, issues, look, max_size)
+    return {"pass": not issues, "issues": issues, "look": look}
+
+
+FX_NAME = re.compile(r"(glow|shine|sparkle|twinkle|particle|flare|lens|bokeh|light-?ray)", re.I)
+EXEMPT_SHRINK = ("soft", "headroom", "capped", "family", "background", "maxShrink", "whole's scale", "state")
+
+
+def _flat_colour(path):
+    """True when the sprite is a solid box of one colour (within 6 per channel, most of it opaque): a tinted fill
+    could draw it. Soft one-colour shadows are not boxes."""
+    try:
+        import slyce_png as P
+        img = P.read_png(path)
+    except Exception:
+        return False
+    px, first, n, solid = img.px, None, 0, 0
+    for i in range(0, len(px), 4 * max(1, len(px) // 4 // 4000)):
+        if px[i + 3] < 8:
+            continue
+        solid += px[i + 3] >= 250
+        c = (px[i], px[i + 1], px[i + 2])
+        n += 1
+        if first is None:
+            first = c
+        elif max(abs(a - b) for a, b in zip(c, first)) > 6:
+            return False
+    return n > 0 and solid >= 0.5 * n
+
+
+def _rule_checks(out_dir, manifest, issues, look, max_size=1024):
+    sprites = manifest.get("sprites") or []
+    by_name = dict((s["name"], s) for s in sprites)
+    ident = lambda s: "%s (id:%s)" % (s["name"], s.get("layerId"))
+    digests = {}
+    for s in sprites:
+        role, sizing = s.get("role"), s.get("sizing") or ""
+        notes = " ".join(s.get("notes") or []) + " " + sizing
+        if role == "art" and (s.get("borders") or s.get("slice")):
+            issues.append("rule: art %s is sliced (art is never sliced): add noSlice id:%s" % (ident(s), s.get("layerId")))
+        if s.get("digest") and s.get("purpose") == "main":
+            other = digests.setdefault(s["digest"], s)
+            if other is not s:
+                issues.append("rule: %s has the same pixels as %s: add reuse {\"id:%s\": \"%s\"}"
+                              % (ident(s), other["name"], s.get("layerId"), other["name"]))
+        scale = s.get("scale") or 1.0
+        if scale > 1.001 and "headroom" not in notes and role != "background":
+            issues.append("rule: %s is upscaled %.2fx without headroom" % (ident(s), scale))
+        over = (s.get("texture") or {}).get("width", 0) >= max_size   # over the size cap: already a warning
+        if "downscaled" in sizing and not over and not any(k in notes for k in EXEMPT_SHRINK):
+            issues.append("rule: %s is shrunk to fit %s px (art is never shrunk): %s" % (ident(s), (s.get("texture") or {}).get("width"), sizing))
+        if scale < 0.5 and role != "background":
+            look.append("%s is shown at %.0f%% of its PSD size: check it is not soft" % (ident(s), 100 * scale))
+        if FX_NAME.search(s["name"]):
+            look.append("%s is named like a glow/shine/particle (rebuilt in engine?): confirm it is art" % ident(s))
+        if role == "box" and s.get("purpose") == "main" and _flat_colour(os.path.join(out_dir, s.get("file") or "")):
+            look.append("%s is one flat colour: a tinted fill would do (is rule keep holding it back?)" % ident(s))
+    if sum(1 for s in sprites if s.get("role") == "background") > 1:
+        issues.append("rule: more than one background sprite (%s)" % ", ".join(s["name"] for s in sprites if s.get("role") == "background"))
+    els = dict((e["name"], e) for e in manifest.get("elements") or [])
+    for e in els.values():
+        sh = by_name.get(e.get("shadow") or "")
+        own = by_name.get((e.get("sprites") or [None])[0] or "")
+        if sh and own and (sh.get("texture") or {}).get("width", 0) > (own.get("texture") or {}).get("width", 0):
+            look.append("shadow %s is bigger than its object %s" % (sh["name"], own["name"]))
+        states = [by_name[n] for n in e.get("sprites") or [] if n in by_name and by_name[n].get("purpose") == "state"]
+        sizes = set((x.get("texture") or {}).get("width") for x in states + ([own] if own and states else []))
+        if len(sizes) > 1:
+            look.append("states of %s are on different canvases (%s): house rule wants one canvas" % (e["name"], sorted(sizes)))

@@ -430,7 +430,7 @@ class Planner(object):
         except ValueError:
             return
         if max(rgb) <= SHADOW_BLACK:
-            el["notes"].append("drop shadow %s is black: kept in the sprite (black with alpha works on any surface)" % col)
+            el["notes"].append("black drop shadow %s kept in the sprite" % col)
             return
         val = lambda k: (p.get(k) or {}).get("value") if isinstance(p.get(k), dict) else p.get(k)
         info = {"of": el["name"], "color": col.upper(), "opacity": val("opacity"), "blend": p.get("mode"),
@@ -443,10 +443,10 @@ class Planner(object):
                    "mergeWith": [], "smartObject": None, "hires": None, "uprightRender": None, "family": None,
                    "keep": True, "noSlice": True, "noReuse": False, "reuse": None, "role": "art", "shadowOf": info,
                    "hideEffects": sorted(set(e.get("psKey") or e["type"] for e in fx if e["type"] != "dropShadow")),
-                   "notes": ["the drop shadow of %s alone, exported white at full strength: Unity tints it %s at %s%% opacity (Ali)"
+                   "notes": ["drop shadow of %s, white: Unity tints it %s at %s%%"
                              % (el["name"], info["color"], info["opacity"])]})
         el["shadowSprite"] = sh["name"]
-        el["notes"].append("coloured drop shadow %s exported separately as white %s (Ali)" % (col, sh["name"]))
+        el["notes"].append("coloured drop shadow %s: separate white %s" % (col, sh["name"]))
         self.elements.append(sh)
 
     def smart_extras(self, el, layer):

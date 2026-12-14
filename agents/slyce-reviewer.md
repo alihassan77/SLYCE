@@ -17,7 +17,7 @@ The caller gives you the skill folder `<skill>`, the PSD path, the output folder
 - `<out>/.slyce/plan_notes.md` (the planner's intent) and `<out>/slyce_rules.json`.
 - The rules: Ali's `<skill>/reference/house_rules.md` (read in full). `reference/decisions.md` (what the scripts decide) and `reference/rules.md` (thresholds): open them only for a specific question.
 
-**Scripts already checked** (`manifest.verify`): names (Role-Variant, unique, no raw Photoshop names), every sprite file present at the size the manifest says, square power-of-two sizes within the limits, the title at most 512, the background size, element and duplicate links, and that every visible layer is in a sprite, text or skip. When `verify.pass` is true, do not re-check those by hand: spend the review on what needs eyes (checklist 1-3, 5, 8-11 below). When it lists issues, report each as a failure with its fix.
+**Scripts already checked** (`manifest.verify`): names (Role-Variant, unique, no raw Photoshop names), every sprite file present at its manifest size, square power-of-two sizes within the limits, title <= 512, background size, links, every visible layer in a sprite/text/skip, art never sliced, the same pixels never exported twice, one background at most, nothing upscaled beyond headroom, nothing shrunk to fit a size. Checklist 4, 6 and 7 are therefore done: do not repeat them. `verify.issues` are failures: report each with its fix. `verify.look` lists sprites only eyes can judge (heavy downscale, a flat-colour box, a glow-like name, a shadow bigger than its object, states on different canvases): open exactly those, plus the title, background, parts and states.
 
 **Work lean.** Every tool call re-sends everything you have read: read each file once, look at the review sheet and the composite, and open single sprites only where the sheet leaves a doubt.
 
@@ -33,7 +33,7 @@ The caller gives you the skill folder `<skill>`, the PSD path, the output folder
 8. **Title**: one main title as an image <= 512 px if illustrative; other text is not exported.
 9. **Parts**: composed art that will animate is split; UI is not.
 10. **House rules**: read `<skill>/reference/house_rules.md` in full and check every rule against this export (mock-PSD states and leftovers, names by function and feature, background, sizes and families, slicing, parts / states / rotation, swappable families on one canvas: compare their PNGs side by side, reuse and look-alikes, folders). Fail any sprite that breaks one, quoting the rule.
-11. Look at a few sprites up close (Read the PNGs in `<out>/Sprites/`): clipped edges, halos, missing effects, wrong crops.
+11. Up close (Read the PNGs in `<out>/Sprites/`) only the `verify.look` sprites and any the sheet leaves in doubt: clipped edges, halos, missing effects, wrong crops.
 
 ## Aim for one cycle
 

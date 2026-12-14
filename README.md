@@ -55,6 +55,7 @@ After changing SLYCE's scripts, check that already exported PSDs still come out 
 python scripts/slyce.py test                          # the PSDs in tests/cases.json (copy tests/cases.example.json)
 python scripts/slyce.py test --psd "D:/UI/Popup.psd"  # one PSD
 python scripts/slyce.py test --save                   # accept the current result as the new baseline
+python scripts/slyce.py test --psd X.psd --approve   # Ali signed this export off: rules + sprite fingerprints go to tests/golden/ (in git, no images)
 python tests/test_offline.py                          # no Photoshop, no PSD: made-up images (numpy vs pure, slicing, names, rules)
 ```
 
