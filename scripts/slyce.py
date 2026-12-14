@@ -522,13 +522,17 @@ def _numpy_version():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # --timeout works before or after the command name (`slyce.py --timeout 60 run ...` or `slyce.py run ... --timeout 60`).
+    # SUPPRESS keeps a command's own (absent) value from overwriting the one given before the command.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--timeout", type=int, default=argparse.SUPPRESS, help="seconds per Photoshop step (default 3600)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("check")
-    t = sub.add_parser("test", help="re-process already exported PSDs without Photoshop and compare with a baseline")
+    sub.add_parser("check", parents=[common])
+    t = sub.add_parser("test", parents=[common], help="re-process already exported PSDs without Photoshop and compare with a baseline")
     t.add_argument("--psd", action="append", help="PSD to test (repeatable; default: tests/cases.json)")
     t.add_argument("--save", action="store_true", help="accept this result as the new baseline")
     for name in ("run", "redo", "analyse", "plan", "export", "process", "verify"):
-        p = sub.add_parser(name)
+        p = sub.add_parser(name, parents=[common])
         p.add_argument("--psd", required=True)
         p.add_argument("--out", help="output folder (default: a folder named after the PSD, next to it)")
         p.add_argument("--run", dest="run_id", help="run id (default: latest)")
