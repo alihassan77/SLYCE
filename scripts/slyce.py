@@ -10,7 +10,7 @@ Python standard library only; drives Photoshop over COM (Windows) or AppleScript
   python slyce.py plan    --psd <file.psd>           plan.json from tree.json + slyce_rules.json
   python slyce.py export  --psd <file.psd> [--full]  render planned elements (unchanged ones come from the cache)
   python slyce.py process --psd <file.psd> [--clean]  sprites, manifest.json, review.html
-  python slyce.py test [--psd <file.psd>] [--save]  re-process exported PSDs without Photoshop, compare with a baseline
+  python slyce.py test [--psd <file.psd>] [--save|--approve]  re-process exported PSDs without Photoshop, compare with a baseline
                                                      (--clean deletes sprites earlier runs made that are no longer produced)
 
 Output: a folder named after the PSD, next to it (or --out): Sprites/, manifest.json, review.html,
@@ -672,6 +672,7 @@ def main():
     t = sub.add_parser("test", parents=[common], help="re-process already exported PSDs without Photoshop and compare with a baseline")
     t.add_argument("--psd", action="append", help="PSD to test (repeatable; default: tests/cases.json)")
     t.add_argument("--save", action="store_true", help="accept this result as the new baseline")
+    t.add_argument("--approve", action="store_true", help="Ali approved this export: keep rules + fingerprint in tests/golden/")
     r = sub.add_parser("rule", parents=[common], help="change slyce_rules.json one checked entry at a time",
                        description="rule add <key> <pattern> [value] | rule remove <key> <pattern> [value] | "
                                    "rule set <key> <value> | rule show [key] | rule help [key]; "
@@ -715,7 +716,7 @@ def main():
         results = []
         for psd in slyce_test.cases(a.psd):
             t0 = time.time()
-            r = slyce_test.run_case(psd, a.save)
+            r = slyce_test.run_case(psd, a.save, a.approve)
             r["minutes"] = round((time.time() - t0) / 60.0, 1)
             results.append(r)
         print(json.dumps({"pass": all(r["pass"] for r in results), "cases": results}, indent=2))
