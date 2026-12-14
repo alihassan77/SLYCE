@@ -55,6 +55,7 @@ After changing SLYCE's scripts, check that already exported PSDs still come out 
 python scripts/slyce.py test                          # the PSDs in tests/cases.json (copy tests/cases.example.json)
 python scripts/slyce.py test --psd "D:/UI/Popup.psd"  # one PSD
 python scripts/slyce.py test --save                   # accept the current result as the new baseline
+python tests/test_offline.py                          # no Photoshop, no PSD: made-up images (numpy vs pure, slicing, names, rules)
 ```
 
 It re-plans and re-processes from the latest analysis and the render cache into a temp folder and lists every sprite, duplicate, tinted fill or skip that changed. The baseline lives in `<output>/.slyce/baseline.json`.
