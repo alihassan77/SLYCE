@@ -100,7 +100,12 @@ def run_jsx(work_dir, step, script, job, timeout):
     else:
         raise SystemExit("SLYCE needs Photoshop on Windows or macOS.")
     started = time.time()
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 60)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 60)
+    except subprocess.TimeoutExpired:
+        raise SystemExit("Photoshop did not finish %s within %d seconds (timeout %d + 60). Photoshop may still be "
+                         "busy or showing a dialog: check it, then run again (a longer --timeout helps big PSDs)."
+                         % (script, timeout + 60, timeout))
     if not os.path.exists(job["donePath"]):
         raise SystemExit("Photoshop did not finish %s (exit %d): %s%s" % (script, proc.returncode, proc.stderr.strip(), proc.stdout.strip()))
     done = read_json(job["donePath"])
@@ -611,6 +616,17 @@ def _log_timings(ctx, cmd, result):
         pass
 
 
+def _crash_site(e):
+    """file:line of the innermost SLYCE frame of an exception, for a one-line error."""
+    tb, site = e.__traceback__, None
+    while tb is not None:
+        f = tb.tb_frame.f_code.co_filename
+        if os.path.dirname(os.path.abspath(f)) == HERE:
+            site = "%s:%d" % (os.path.basename(f), tb.tb_lineno)
+        tb = tb.tb_next
+    return site
+
+
 if __name__ == "__main__":
     try:
         main()
@@ -620,3 +636,17 @@ if __name__ == "__main__":
             log("SLYCE error: %s" % e.code)
             sys.exit(1)
         raise
+    except KeyboardInterrupt:
+        raise
+    except Exception as e:
+        # Any other failure still answers in JSON; the Python details go to the log, not the agent's context.
+        import tempfile
+        import traceback
+        crash = os.path.join(tempfile.gettempdir(), "slyce_crash.txt")
+        try:
+            with open(crash, "w", encoding="utf-8") as f:
+                f.write(" ".join(sys.argv) + "\n\n" + traceback.format_exc())
+        except OSError:
+            crash = None
+        print(json.dumps({"error": "%s: %s" % (type(e).__name__, e), "where": _crash_site(e), "details": crash}, indent=2))
+        sys.exit(1)

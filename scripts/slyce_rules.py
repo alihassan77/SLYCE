@@ -186,7 +186,14 @@ def load(out_dir, create=True):
                 json.dump(DEFAULTS, f, indent=2)
         return Rules(dict(DEFAULTS))
     with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+        text = f.read()
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        where = " at line %d, column %d" % (e.lineno, e.colno) if hasattr(e, "lineno") else ""
+        raise SystemExit("%s is not valid JSON%s: %s" % (path, where, getattr(e, "msg", str(e))))
+    if not isinstance(data, dict):
+        raise SystemExit("%s must hold a JSON object ({...}), not %s" % (path, type(data).__name__))
     if data.get("schema", 1) < 2:
         # Rules files from SLYCE 0.1 carried the old 128..512 default sizes; FUZIO's 32..1024 replace them
         # (sizes someone set by hand are kept). The help text is refreshed too.
