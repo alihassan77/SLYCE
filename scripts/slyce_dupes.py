@@ -304,6 +304,8 @@ def _whole_copies(cands):
         so = (c["el"].get("smartObject") or {}).get("placedId")
         found = None
         for s in sources:
+            if c["el"].get("noReuse") or s["el"].get("noReuse"):
+                continue   # rule noReuse wins over everything, smart object copies included (a different baked glow)
             same = so is not None and so == (s["el"].get("smartObject") or {}).get("placedId")
             if same:
                 # 10.3 rule 1: copies of one smart object are certain; the transform comes from the PSD's matrices.
@@ -315,8 +317,8 @@ def _whole_copies(cands):
                              "angle": round(angle, 2), "flip": flip,
                              "transform": ("mirrored, " if flip else "") + "rotated %.1f deg" % angle, "similarity": 1.0})
                 break
-            if c["el"].get("noReuse") or s["el"].get("noReuse") or c["_soft"] or s["_soft"]:
-                continue   # rule noReuse; soft blurred blobs fool SSIM, so they only merge as smart object copies
+            if c["_soft"] or s["_soft"]:
+                continue   # soft blurred blobs fool SSIM, so they only merge as smart object copies
             if not same:
                 if sum(abs(a - b) for a, b in zip(s["_profile"], c["_profile"])) > PROFILE_DISTANCE:
                     continue
