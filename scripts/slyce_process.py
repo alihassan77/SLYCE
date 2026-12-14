@@ -25,6 +25,7 @@ import os
 import re
 import time
 
+import slyce_fast as F
 import slyce_imaging as I
 import slyce_png as P
 from slyce_rules import safe_path
@@ -47,6 +48,8 @@ class Canvas(object):
         self.background = None
 
     def covered_fraction(self, img, x0, y0):
+        if F.ENABLED:
+            return F.covered_fraction(self.m, self.w, self.h, img, x0 - self.x, y0 - self.y, I.VISIBLE_ALPHA)
         total = under = 0
         a = img.alpha()
         for y in range(img.h):
@@ -62,6 +65,8 @@ class Canvas(object):
         return (under / float(total)) if total else 1.0
 
     def add(self, img, x0, y0):
+        if F.ENABLED:
+            return F.add_opaque(self.m, self.w, self.h, img, x0 - self.x, y0 - self.y, I.OPAQUE_ALPHA)
         a = img.alpha()
         for y in range(img.h):
             dy = y0 + y - self.y

@@ -31,6 +31,8 @@ def _alpha_error(a, b):
 
 
 def _exact_equal(a, b):
+    if F.ENABLED:
+        return F.exact_equal(a, b)
     off = 0
     limit = len(a.px) // 4 // 1000
     pa, pb = a.px, b.px
@@ -54,6 +56,8 @@ def _offset(sc, tc, angle, scale, flip):
 
 def _tint_for(img, target):
     """For a white/grey image, the tint that gives the target's average colour; None when it is coloured."""
+    if F.ENABLED:
+        return F.tint_for(img, target)
     ir = ig = ib = ia = tr = tg = tb = ta = 0.0
     coloured = visible = 0
     p, q = img.px, target.px
@@ -80,6 +84,8 @@ def _tint_for(img, target):
 
 
 def _tinted(img, t):
+    if F.ENABLED:
+        return F.tinted(img, t, P.Img)
     out = P.Img(img.w, img.h)
     for k in range(0, len(img.px), 4):
         out.px[k] = img.px[k] * t[0] // 255
@@ -119,24 +125,32 @@ def match_duplicate(src, tgt, min_sim, ms_src=None, ms_tgt=None):
         else:
             cands += [(a, flip) for a in range(0, 360, 10)]
 
-    def err(angle, sc_small, sc_full, flip):
-        ox, oy = _offset((scx, scy), (tcx, tcy), angle, sc_full, flip)
-        return _alpha_error(I.draw_transformed(small_s, angle, sc_small, flip, qtw, qth, ox * quick, oy * quick), small_t)
+    def errs(tries):
+        """The alpha error of each (angle, small scale, full scale, flip) try, in order."""
+        params = []
+        for angle, sc_small, sc_full, flip in tries:
+            ox, oy = _offset((scx, scy), (tcx, tcy), angle, sc_full, flip)
+            params.append((angle, sc_small, flip, ox * quick, oy * quick))
+        if F.ENABLED:
+            return F.draw_errors(small_s, params, qtw, qth, small_t)
+        return [_alpha_error(I.draw_transformed(small_s, p[0], p[1], p[2], qtw, qth, p[3], p[4]), small_t) for p in params]
 
     best = None
-    for angle, flip in cands:
-        e = err(angle, small_scale, scale, flip)
+    tries = [(angle, small_scale, scale, flip) for angle, flip in cands]
+    for (angle, _, _, flip), e in zip(tries, errs(tries)):
         if best is None or e < best[0]:
             best = (e, angle, scale, flip)
     _, coarse, _, bflip = best
+    tries = []
     a = coarse - 3
     while a <= coarse + 3.001:
         for f in (0.98, 1.0, 1.02):
             s = min(1.0, scale * f)
-            e = err(a, small_scale * s / scale, s, bflip)
-            if e < best[0]:
-                best = (e, a, s, bflip)
+            tries.append((a, small_scale * s / scale, s, bflip))
         a += 0.5
+    for (a, _, s, _), e in zip(tries, errs(tries)):
+        if e < best[0]:
+            best = (e, a, s, bflip)
     _, angle, bscale, flip = best
     ox, oy = _offset((scx, scy), (tcx, tcy), angle, bscale, flip)
     drawn = I.draw_transformed(src, angle, bscale, flip, tgt.w, tgt.h, ox, oy)
