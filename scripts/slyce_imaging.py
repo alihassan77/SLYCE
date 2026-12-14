@@ -3,6 +3,7 @@ Uniformity, SliceDetector). Pure Python on slyce_png.Img (RGBA, rows top-down, y
 import math
 
 import slyce_fast as F
+import slyce_memo as M
 from slyce_png import Img, resize_area
 
 GREY = (128, 128, 128)
@@ -319,17 +320,17 @@ def max_difference(a, b):
 def decide_slice(img, tol=2, keep=4):
     """FUZIO SliceDecider: collapse the longest flat interior column run and row run to `keep` px; both axes
     give a 9-slice, one a 3-slice. Used only when expanding back reproduces the image within tol.
-    Returns dict(kind, img, borders{left,right,top,bottom}, axis, columnRun, rowRun, maxError)."""
-    res = {"kind": None, "img": img, "borders": None, "axis": None, "maxError": 0}
-    lx, ly = (F.lines(img, "x"), F.lines(img, "y")) if F.ENABLED else (None, None)
-    cols = longest_run(img.w, img.col, tol, lx)
-    rows = longest_run(img.h, img.row, tol, ly)
-    res["columnRun"], res["rowRun"] = cols[1], rows[1]
-    # An axis is sliced only when it saves at least `keep` px (a 5 px run collapsed to 4 gains nothing).
-    cx = cols[1] >= 2 * keep and is_flat_run(img.w, img.col, cols, tol, lx)
-    cy = rows[1] >= 2 * keep and is_flat_run(img.h, img.row, rows, tol, ly)
-    if not cx and not cy:
+    Returns dict(kind, img, borders{left,right,top,bottom}, axis, columnRun, rowRun, maxError).
+    The decision is remembered between runs (slyce_memo); the collapsed image is rebuilt from it."""
+    key = "slice|%s|%d|%d|%d" % (img.digest(), tol, keep, LENIENT[0])
+    hit, d = M.get(key)
+    if not hit:
+        d = M.put(key, _slice_decision(img, tol, keep))
+    res = {"kind": None, "img": img, "borders": None, "axis": None, "maxError": d["maxError"],
+           "columnRun": d["cols"][1], "rowRun": d["rows"][1]}
+    if not d["ok"]:
         return res
+    cols, rows, cx, cy = d["cols"], d["rows"], d["cx"], d["cy"]
     cur = img
     b = {"left": 0, "right": 0, "top": 0, "bottom": 0}
     if cx:
@@ -338,26 +339,50 @@ def decide_slice(img, tol=2, keep=4):
     if cy:
         cur = collapse_rows(cur, rows[0], rows[1], keep)
         b["top"], b["bottom"] = rows[0], img.h - (rows[0] + rows[1])
-    exp = cur
-    if cy:
-        exp = expand_rows(exp, rows[0], keep, img.h)
-    if cx:
-        exp = expand_cols(exp, cols[0], keep, img.w)
-    res["maxError"] = max_difference(exp, img)
-    if res["maxError"] > tol:
-        return res
     res.update(img=cur, borders=b, kind="sliced9" if (cx and cy) else "sliced3")
     if not (cx and cy):
         res["axis"] = "x" if cx else "y"
     return res
 
 
+def _slice_decision(img, tol, keep):
+    """decide_slice's work, as plain data: the runs, which axes collapse, the expansion error, whether it slices."""
+    res = {"maxError": 0}
+    lx, ly = (F.lines(img, "x"), F.lines(img, "y")) if F.ENABLED else (None, None)
+    cols = longest_run(img.w, img.col, tol, lx)
+    rows = longest_run(img.h, img.row, tol, ly)
+    res.update(cols=list(cols), rows=list(rows), cx=False, cy=False, ok=False)
+    # An axis is sliced only when it saves at least `keep` px (a 5 px run collapsed to 4 gains nothing).
+    cx = cols[1] >= 2 * keep and is_flat_run(img.w, img.col, cols, tol, lx)
+    cy = rows[1] >= 2 * keep and is_flat_run(img.h, img.row, rows, tol, ly)
+    res.update(cx=bool(cx), cy=bool(cy))
+    if not cx and not cy:
+        return res
+    cur = img
+    if cx:
+        cur = collapse_cols(cur, cols[0], cols[1], keep)
+    if cy:
+        cur = collapse_rows(cur, rows[0], rows[1], keep)
+    exp = cur
+    if cy:
+        exp = expand_rows(exp, rows[0], keep, img.h)
+    if cx:
+        exp = expand_cols(exp, cols[0], keep, img.w)
+    res["maxError"] = max_difference(exp, img)
+    res["ok"] = res["maxError"] <= tol
+    return res
+
+
 def header_split(img, tol=2, keep=4, min_run_fraction=0.25):
     """FUZIO FindHeaderSplit (9.7): the smallest top band below which the rest has a collapsible column run of
     at least a quarter of the width. 0 when none is needed or possible (band at most half the image)."""
+    key = "header|%s|%d|%d|%r" % (img.digest(), tol, keep, min_run_fraction)
+    hit, band = M.get(key)
+    if hit:
+        return band
     LENIENT[0] = False
     try:
-        return _header_split(img, tol, keep, min_run_fraction)
+        return M.put(key, _header_split(img, tol, keep, min_run_fraction))
     finally:
         LENIENT[0] = True
 

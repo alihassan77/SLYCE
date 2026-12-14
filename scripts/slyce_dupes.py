@@ -9,6 +9,7 @@ import time
 
 import slyce_fast as F
 import slyce_imaging as I
+import slyce_memo as M
 import slyce_png as P
 
 from slyce_shapes import DUP_AUTO, DUP_REVIEW, KEEP, MAX_DUP_COLOUR_MAE, PROFILE_DISTANCE, _hex, mean_colour  # noqa: F401
@@ -97,7 +98,16 @@ def _tinted(img, t):
 
 def match_duplicate(src, tgt, min_sim, ms_src=None, ms_tgt=None):
     """Is tgt a copy of the (larger) src: exact in 8 orientations, or resized / freely rotated / mirrored
-    (scale from alpha mass, angle from principal axes or every 10 deg, refined +-3 deg), or a tinted grey copy."""
+    (scale from alpha mass, angle from principal axes or every 10 deg, refined +-3 deg), or a tinted grey copy.
+    Remembered between runs (slyce_memo): the moments come from the same pixels, so the two digests decide it."""
+    key = "dup|%s|%s|%r" % (src.digest(), tgt.digest(), min_sim)
+    hit, res = M.get(key)
+    if hit:
+        return res
+    return M.put(key, _match_duplicate(src, tgt, min_sim, ms_src, ms_tgt))
+
+
+def _match_duplicate(src, tgt, min_sim, ms_src=None, ms_tgt=None):
     ms, scx, scy, saxis, saniso = ms_src or I.moments(src)
     mt, tcx, tcy, taxis, taniso = ms_tgt or I.moments(tgt)
     if ms <= 0 or mt <= 0:

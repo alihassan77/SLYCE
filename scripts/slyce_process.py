@@ -27,6 +27,7 @@ import time
 
 import slyce_fast as F
 import slyce_imaging as I
+import slyce_memo as M
 import slyce_png as P
 from slyce_rules import safe_path
 
@@ -112,6 +113,7 @@ def process(plan, renders, out_dir, rules, log=print, clean=False):
     """renders: key -> {'file', 'bounds'} or {'error'}; extra renders are '<key>:<variant>'."""
     min_size = int(rules.get("minSize"))
     max_size = int(rules.get("maxSize"))
+    M.open_memo(os.path.join(out_dir, ".slyce", "cache"))   # slicing and duplicate results of earlier runs
     prev = _load_prev(os.path.join(out_dir, "manifest.json"))
     doc = plan["document"]
     canvases = [Canvas(a["rect"]) for a in plan.get("artboards") or []]
@@ -224,4 +226,5 @@ def process(plan, renders, out_dir, rules, log=print, clean=False):
         stale = []
     result["stale"] = stale
     result["owned"] = sorted(files | set(stale))
+    M.save()
     return result
