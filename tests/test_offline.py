@@ -194,6 +194,20 @@ class NumpySameAsPure(unittest.TestCase):
 # ---------- what slicing and duplicates find ----------
 
 class Finds(unittest.TestCase):
+    def test_named_copy_becomes_the_source(self):
+        img = P.Img(8, 8, bytearray([200, 40, 40, 255] * 64))
+        def cand(name, renamed=False, reuse=None, dup=None):
+            return {"el": {"name": name, "renamed": renamed, "reuse": reuse}, "dup": dup,
+                    "sprites": [{"img": img, "borders": None}], "treatment": "whole", "review": []}
+        same = lambda: {"source": "Frame3", "match": "exact", "transform": "id", "scale": 1.0, "angle": 0, "flip": False, "similarity": 1.0}
+        raw = cand("Frame3")
+        named = cand("Frame-Avatar-Green", renamed=True, dup=same())
+        other = cand("Frame3-2", reuse="Frame-Avatar-Green", dup=same())
+        D._named_source([raw, named, other])
+        self.assertIsNone(named["dup"])
+        self.assertEqual(raw["dup"]["source"], "Frame-Avatar-Green")
+        self.assertEqual(other["dup"]["source"], "Frame-Avatar-Green")
+
     def setUp(self):
         M.open_memo(None)
 

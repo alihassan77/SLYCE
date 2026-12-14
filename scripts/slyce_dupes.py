@@ -204,7 +204,46 @@ def _dedupe(cands, rules=None):
     _gradient_box_copies(cands)
     sliced = _sliced_copies(cands)
     _drawn_by_sliced(cands, sliced)
+    _named_source(cands)
     _rule_reuse(cands)
+
+
+def _wanted(c, reuse_targets):
+    """2: other layers' rule `reuse` names it; 1: a rename rule names it; 0: it carries the PSD's own name."""
+    if c["el"]["name"].lower() in reuse_targets:
+        return 2
+    return 1 if c["el"].get("renamed") else 0
+
+
+def _named_source(cands):
+    """The automatic finders keep the largest or first copy as the source, whatever its name. When an exact copy
+    of it (same size, upright, not mirrored, a pixel match) is the one the person named (rename rule, or the
+    target of rule `reuse`), that copy becomes the source instead: same pixels, the person's name."""
+    reuse_targets = set(str(c["el"].get("reuse")).lower() for c in cands if c["el"].get("reuse"))
+    by_name = dict((c["el"]["name"], c) for c in cands)
+    groups = {}
+    for c in cands:
+        d = c["dup"]
+        if d and d.get("source") in by_name:
+            groups.setdefault(d["source"], []).append(c)
+    for src_name, copies in groups.items():
+        src = by_name[src_name]
+        if src["dup"]:
+            continue
+        exact = [c for c in copies if (c["dup"].get("scale") or 1.0) == 1.0 and not (c["dup"].get("angle") or 0)
+                 and not c["dup"].get("flip")]
+        best = max(exact, key=lambda c: _wanted(c, reuse_targets), default=None)
+        if best is None or _wanted(best, reuse_targets) <= _wanted(src, reuse_targets):
+            continue
+        if not best["sprites"] or [s["img"].digest() for s in best["sprites"]] != [s["img"].digest() for s in src["sprites"]] \
+                or [s["borders"] for s in best["sprites"]] != [s["borders"] for s in src["sprites"]]:
+            continue   # only an identical sprite may take over: the export stays the same pixels
+        moved = dict(best["dup"], source=best["el"]["name"], transform="id")
+        best["dup"] = None
+        src["dup"] = dict(moved)
+        for c in copies:
+            if c is not best:
+                c["dup"]["source"] = best["el"]["name"]
 
 
 def _part_set_copies(cands):
