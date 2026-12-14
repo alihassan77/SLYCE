@@ -438,7 +438,7 @@ class Planner(object):
         el["noShadow"] = True
         key = el["key"] + ".sh"
         sh = dict(el)
-        sh.update({"key": key, "name": self.unique(el["name"] + "-Shadow", key), "renamed": False, "layerIds": [layer["id"]],
+        sh.update({"key": key, "name": self.unique(el["name"] + "-Shadow", key), "renamed": bool(el.get("renamed")), "layerIds": [layer["id"]],
                    "hide": [], "show": [], "variant": "shadow", "noShadow": False, "parts": [], "states": [], "extras": [],
                    "mergeWith": [], "smartObject": None, "hires": None, "uprightRender": None, "family": None,
                    "keep": True, "noSlice": True, "noReuse": False, "reuse": None, "role": "art", "shadowOf": info,

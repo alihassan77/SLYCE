@@ -251,7 +251,11 @@ def _shadow_copies(cands):
     """White drop shadows (rule of Ali's) merge only with the same shadow: same size, pixels within 8 levels.
     Each copy keeps its own colour and opacity in the manifest."""
     sources = []
-    for c in cands:
+    # The shadow of the object the others reuse comes first, then one whose object the person named, so the
+    # shared shadow carries that name.
+    reuse_targets = set(str(c["el"].get("reuse")).lower() for c in cands if c["el"].get("reuse"))
+    rank = lambda c: 0 if str(c["el"]["shadowOf"].get("of")).lower() in reuse_targets else (1 if c["el"].get("renamed") else 2)
+    for c in sorted((c for c in cands if c["el"].get("shadowOf")), key=rank):
         if not c["el"].get("shadowOf") or len(c["sprites"]) != 1:
             continue
         img = c["sprites"][0]["img"]
