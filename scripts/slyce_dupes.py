@@ -196,16 +196,26 @@ def _expand_like(sp, w, h):
 
 
 def _dedupe(cands, rules=None):
+    """10.3 and SLYCE's merges, in order: smart object copies exported in parts, whole images that copy
+    a larger one, identical gradient boxes, identical sliced sprites, whole boxes a sliced sprite draws, rule `reuse`.
+    Each sets c["dup"] on the copies it finds."""
+    _part_set_copies(cands)
+    _whole_copies(cands)
+    _gradient_box_copies(cands)
+    sliced = _sliced_copies(cands)
+    _drawn_by_sliced(cands, sliced)
+    _rule_reuse(cands)
+
+
+def _part_set_copies(cands):
+    """Copies of one smart object (or look-alike groups) exported in parts: one keeps its parts, the others reuse them."""
     # Copies of one smart object exported in parts (a title on two artboards): the largest keeps its parts,
     # the others reuse them (10.3 rule 1, transform from the PSD).
     groups = {}
-    loose = []
     for c in cands:
         so = c["el"].get("smartObject") or {}
         if c["el"].get("parts") and so.get("placedId"):
             groups.setdefault(so["placedId"], []).append(c)
-        elif c["el"].get("parts"):
-            loose.append(c)
     # Separate smart objects or groups that look the same (a title placed on each artboard of one feature):
     # merged when their whole renders match (10.3 rule 3), so their parts export once.
     keys = list(groups.keys())
@@ -232,6 +242,9 @@ def _dedupe(cands, rules=None):
                         "scale": round((b.get("scaleX") or 1) / float(a.get("scaleX") or 1), 4),
                         "flip": bool(a.get("flipped")) != bool(b.get("flipped")), "similarity": 1.0,
                         "transform": "reuses the parts of %s" % src["el"]["name"], "review": False}
+
+
+def _whole_copies(cands):
     """10.3: whole images of art and box elements that copy a larger one reuse its sprite. Copies of one
     smart object are always compared; other pairs are shortlisted by their radial shape profile.
     SLYCE also merges sliced sprites whose collapsed pixels are identical."""
@@ -284,6 +297,10 @@ def _dedupe(cands, rules=None):
         m["source"] = s["el"]["name"]
         m["review"] = m["similarity"] < DUP_AUTO
         c["dup"] = m
+
+
+def _gradient_box_copies(cands):
+    """Identical gradient boxes share one frame sprite."""
     # Identical gradient boxes (same frame pixels and borders, same Gradient2 keys) share one frame sprite.
     gb = {}
     for c in cands:
@@ -296,6 +313,10 @@ def _dedupe(cands, rules=None):
             c["dup"] = {"source": gb[key], "match": "gradient box", "transform": "id", "scale": 1.0, "similarity": 1.0, "review": False}
         else:
             gb[key] = c["el"]["name"]
+
+
+def _sliced_copies(cands):
+    """Sliced sprites with identical collapsed pixels and borders share one; returns the sliced sources."""
     seen = {}
     sliced = []
     for c in cands:
@@ -308,6 +329,11 @@ def _dedupe(cands, rules=None):
         else:
             seen[key] = c["el"]["name"]
             sliced.append(c)
+    return sliced
+
+
+def _drawn_by_sliced(cands, sliced):
+    """A whole box that a sliced sprite draws exactly at its size reuses it."""
     # A whole box that a sliced sprite draws exactly at its size (the same pill at another width) reuses it.
     for c in cands:
         if c["dup"] or c["treatment"] != "whole" or len(c["sprites"]) != 1 or c["role"] not in ("box", "art"):
@@ -319,6 +345,10 @@ def _dedupe(cands, rules=None):
                 c["dup"] = {"source": s["el"]["name"], "match": "sliced", "transform": "drawn sliced at %dx%d" % (img.w, img.h),
                             "scale": 1.0, "similarity": 1.0, "review": False}
                 break
+
+
+def _rule_reuse(cands):
+    """Rule `reuse`: the person decided these look the same."""
     # Rule `reuse`: the person decided these look the same; use the best transform found, whatever its score.
     by_name = dict((c["el"]["name"].lower(), c) for c in cands)
     for c in cands:
