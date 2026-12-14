@@ -239,7 +239,7 @@ def cmd_analyse(ctx, timeout):
         "thumbsDir": fwd(os.path.join(run, "thumbs")), "thumbSize": 256, "documentThumbSize": 1024,
         "compositePath": fwd(os.path.join(run, "composite.png")), "progressPath": fwd(os.path.join(run, "read_progress.json")),
     }, timeout)
-    return {"run": run_id, "runDir": run, "layers": done.get("layers"), "seconds": done["seconds"],
+    return {"run": run_id, "runDir": run, "layers": done.get("layers"), "seconds": done["seconds"], "phases": done.get("phases"),
             "warnings": done.get("warnings"), "prunedRuns": removed}
 
 

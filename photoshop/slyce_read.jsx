@@ -572,7 +572,9 @@ function slr_main(job, warnings) {
         if (openPath === copy.fsName) app.documents[i].close(SaveOptions.DONOTSAVECHANGES);
     }
 
+    slr_lap("prepare");
     var doc = app.open(copy);
+    slr_lap("open");
     try {
         app.activeDocument = doc;
         var document = {
@@ -607,6 +609,7 @@ function slr_main(job, warnings) {
         }
 
         slr_checkMissingFonts(layers, warnings);
+        slr_lap("layers");
 
         var thumbsDir = new Folder(job.thumbsDir);
         if (!thumbsDir.exists) thumbsDir.create();
@@ -656,10 +659,13 @@ function slr_main(job, warnings) {
             if (i % 5 === 0) slr_progress(job, count + Math.round(i / targets.length * count), count * 2, "Thumbnails " + i + "/" + targets.length);
         }
 
+        slr_lap("thumbnails");
+        SLR_PHASES.thumbnails = { seconds: SLR_PHASES.thumbnails, count: targets.length };
         // Composition: groups from the tree, smart objects from their contents in this copy.
         slr_groupCompositions(layers);
         slr_progress(job, count * 2, count * 2, "Smart object contents");
         slr_smartCompositions(doc, layers, thumbsDir.fsName, job.thumbSize, warnings);
+        slr_lap("smartObjects");
 
         try {
             slr_documentThumb(doc, thumbsDir.fsName + "/_document.png", job.documentThumbSize);
@@ -674,12 +680,22 @@ function slr_main(job, warnings) {
             warnings.push("No composite: " + sl_errorText(e));
         }
 
+        slr_lap("documentImages");
         sl_writeAtomic(job.treePath, JSON.stringify({ schema: 1, document: document, layers: layers }, null, 2));
         slr_progress(job, count * 2, count * 2, "Done");
         return layers.length;
     } finally {
         doc.close(SaveOptions.DONOTSAVECHANGES);
     }
+}
+
+// Seconds per read step, reported in read_done.json "phases" (where the read's time goes).
+var SLR_PHASES = {};
+var SLR_LAST = new Date().getTime();
+function slr_lap(name) {
+    var now = new Date().getTime();
+    SLR_PHASES[name] = Math.round((now - SLR_LAST) / 100) / 10;
+    SLR_LAST = now;
 }
 
 (function () {
@@ -708,6 +724,7 @@ function slr_main(job, warnings) {
                 errors: errors,
                 warnings: warnings,
                 layers: layerCount,
+                phases: SLR_PHASES,
                 photoshopVersion: app.version
             }, null, 2));
         } catch (e2) {
