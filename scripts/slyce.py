@@ -242,10 +242,22 @@ def _pixel_digest(path):
     return _DIGESTS[key]
 
 
-def _layer_sig(layer, run):
+def _layer_sig(layer, run, inside=False):
+    """What a render of this layer depends on. inside: the render is drawn from the smart object's contents (a
+    state, headroom), where hidden layers may be shown, so their pixels count too (a same-size repaint)."""
     d = dict(layer)
     d.pop("order", None)
     thumb = d.pop("thumb", None)
+    so = d.get("smartObject")
+    if so and so.get("contents"):
+        contents = []
+        for c in so["contents"]:
+            c = dict(c)
+            t = c.pop("thumb", None)
+            if inside and t and os.path.exists(os.path.join(run, t)):
+                c["_pixels"] = _pixel_digest(os.path.join(run, t))
+            contents.append(c)
+        d["smartObject"] = dict(so, contents=contents)
     comp = d.get("composition")
     if comp:
         d["composition"] = {"type": comp.get("type"), "parts": [dict((k, v) for k, v in p.items() if k != "thumb") for p in comp.get("parts") or []]}
@@ -302,7 +314,7 @@ def render_specs(plan, tree, run):
     sources = {}
     for spec, ids in specs:
         sig_src = {"spec": dict((k, v) for k, v in spec.items() if k != "key"), "doc": [doc["width"], doc["height"]],
-                   "layers": [_layer_sig(by_id[i], run) for i in ids]}
+                   "layers": [_layer_sig(by_id[i], run, spec["variant"] == "soRender") for i in ids]}
         spec["sig"] = hashlib.sha1(json.dumps(sig_src, sort_keys=True).encode("utf-8")).hexdigest()[:20]
         # Render each smart object once: a copy that renders exactly like an earlier one (same source, size,
         # turn, look; only moved by whole pixels; wholly on the canvas) reuses that render, moved into place.

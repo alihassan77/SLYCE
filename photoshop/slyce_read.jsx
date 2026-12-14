@@ -316,6 +316,24 @@ function slr_readContents(source, layer, thumbsDir, thumbSize, warnings) {
             all.push({ id: listed[k].id, name: listed[k].name, kind: listed[k].kind, parentId: listed[k].parentId,
                        visible: listed[k].visible, ownVisible: listed[k].ownVisible, bounds: listed[k].boundsWithEffects });
         }
+        // A thumbnail of each hidden layer, so repainting one (same name, same size) is seen as a change and
+        // the renders that show it (states) are drawn again. The contents are closed unsaved below.
+        for (k = 0; k < all.length; k++) {
+            if (all[k].visible || all[k].kind === "group") continue;
+            var hpath = thumbsDir + "/so" + layer.id + "_h" + all[k].id + ".png";
+            var hist = contents.activeHistoryState;
+            try {
+                if (!all[k].ownVisible) sl_setLayerVisible(all[k].id, true);
+                slr_thumb(contents, { id: all[k].id }, hpath, thumbSize);
+                all[k].thumb = "thumbs/so" + layer.id + "_h" + all[k].id + ".png";
+            } catch (eH) {
+                warnings.push("No thumbnail for hidden layer " + all[k].name + " in " + layer.name + ": " + sl_errorText(eH));
+            } finally {
+                app.activeDocument = contents;
+                if (!all[k].ownVisible) sl_setLayerVisible(all[k].id, false);
+                contents.activeHistoryState = hist;
+            }
+        }
         parts = slr_parts(slr_topLevelItems());
         var i;
         for (i = 0; i < parts.length; i++) {
