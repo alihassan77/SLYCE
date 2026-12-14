@@ -292,7 +292,37 @@ function slr_contentLayers() {
         layers.push(layer);
         if (section === "layerSectionStart") stack.push({ id: layer.id, visible: layer.visible });
     }
+    slr_tightGroupBounds(layers);
     return layers;
+}
+
+// Photoshop can report a group inside smart object contents as the whole canvas (seen with empty pixel layers
+// and hidden shapes inside). A group's box becomes what its visible layers cover, when that is smaller.
+function slr_tightGroupBounds(layers) {
+    var byId = {};
+    var boxes = {};
+    var i, l, b, p, u;
+    for (i = 0; i < layers.length; i++) byId[layers[i].id] = layers[i];
+    for (i = 0; i < layers.length; i++) {
+        l = layers[i];
+        b = l.boundsWithEffects;
+        if (l.kind === "group" || l.kind === "adjustment" || !l.visible || b.width <= 0 || b.height <= 0) continue;
+        for (p = byId[l.parentId]; p; p = byId[p.parentId]) {
+            u = boxes[p.id];
+            boxes[p.id] = u ? { x0: Math.min(u.x0, b.x), y0: Math.min(u.y0, b.y), x1: Math.max(u.x1, b.x + b.width), y1: Math.max(u.y1, b.y + b.height) }
+                            : { x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height };
+        }
+    }
+    for (i = 0; i < layers.length; i++) {
+        l = layers[i];
+        u = boxes[l.id];
+        if (l.kind !== "group" || !u) continue;
+        b = l.boundsWithEffects;
+        if (u.x0 >= b.x && u.y0 >= b.y && u.x1 <= b.x + b.width && u.y1 <= b.y + b.height &&
+            (u.x1 - u.x0) * (u.y1 - u.y0) < b.width * b.height) {
+            l.boundsWithEffects = { x: u.x0, y: u.y0, width: u.x1 - u.x0, height: u.y1 - u.y0 };
+        }
+    }
 }
 
 // The parts of the active document: its top-level layers, or inside a lone top-level group.
