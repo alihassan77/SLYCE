@@ -20,7 +20,7 @@ Look things up only when needed: `reference/decisions.md` (what SLYCE skips, sli
 
 Run each export in a **fresh session**: every step re-sends the whole conversation. Read only the commands' JSON and the agents' reports; never open tree.json, plan.json or manifest.json in full.
 
-Two agents help: start them with the Agent tool as `slyce-planner` and `slyce-reviewer` (installed by `install_skill.py`; otherwise a `general-purpose` agent told to "follow <skill>/agents/slyce-<role>.md"). Give each the skill folder, the PSD path and the output folder. You run every command, relay questions to the user, apply rule fixes and count rounds.
+Two agents help: start them with the Agent tool as `slyce-planner` and `slyce-reviewer` (installed by `install_skill.py`; otherwise a `general-purpose` agent told to "follow <skill>/agents/slyce-<role>.md"; give the reviewer `model: "sonnet"` either way). Give each the skill folder, the PSD path and the output folder. You run every command, relay questions to the user, apply rule fixes and count rounds.
 
 1. **Check:** `$SLYCE check` -> `ok: true` (Photoshop 2022 / v23+). If Photoshop is not running, ask the user to open it.
 2. **Analyse + draft plan:** `$SLYCE analyse --psd "<file.psd>"`, then `$SLYCE plan --psd "<file.psd>"`. A 280 MB, 660-layer PSD takes ~2.5 min to analyse: run it in the background if your tool times out. This writes the planner's inputs: `.slyce/plan_brief.md` and the numbered `.slyce/plan_sheet-<n>.png` pages.
