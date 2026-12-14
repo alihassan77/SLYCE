@@ -6,6 +6,7 @@ or its id ("id:123"). A pattern without "/" also matches the layer name alone.
 import fnmatch
 import json
 import os
+import re
 
 DEFAULT_FX_NAMES = ["glow", "shine", "shiny", "light", "lights", "ray", "rays", "sunburst", "burst", "sparkle",
                     "sparkles", "particle", "particles", "flare", "bloom", "fx", "vfx", "confetti", "twinkle", "glitter"]
@@ -177,6 +178,40 @@ def rules_path(out_dir):
     return os.path.join(out_dir, "slyce_rules.json")
 
 
+# A sprite name becomes a file name: letters and digits joined by single hyphens (FUZIO 10.2), nothing else.
+# So a name can never hold a folder (`/`, `\`), `..`, a drive (`C:`) or characters Windows or macOS refuse.
+SAFE_NAME = re.compile(r"^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$")
+
+
+def name_problems(data):
+    """Every name in a rules dict that would become a file name but is not a safe Role-Variant name."""
+    bad = []
+    for pattern, name in (data.get("rename") or {}).items():
+        if not isinstance(name, str) or not SAFE_NAME.match(name):
+            bad.append("rename %s -> %s" % (json.dumps(pattern), json.dumps(name)))
+    for pattern, states in (data.get("states") or {}).items():
+        for state, spec in (states or {}).items() if isinstance(states, dict) else []:
+            if not SAFE_NAME.match(str(state)):
+                bad.append("states %s: state %s" % (json.dumps(pattern), json.dumps(state)))
+            name = spec.get("name") if isinstance(spec, dict) else None
+            if name is not None and (not isinstance(name, str) or not SAFE_NAME.match(name)):
+                bad.append("states %s.%s name %s" % (json.dumps(pattern), state, json.dumps(name)))
+    return bad
+
+
+def safe_path(out_dir, rel):
+    """The absolute path of `rel` inside out_dir/Sprites, or SystemExit when it would land anywhere else.
+    Last guard before SLYCE writes or deletes a sprite file."""
+    parts = rel.replace("\\", "/").split("/")
+    ok = len(parts) >= 2 and parts[0] == "Sprites" and parts[-1].lower().endswith(".png") and \
+        all(SAFE_NAME.match(p) for p in parts[1:-1]) and SAFE_NAME.match(parts[-1][:-4])
+    root = os.path.realpath(os.path.join(out_dir, "Sprites"))
+    path = os.path.realpath(os.path.join(out_dir, *parts))
+    if not ok or os.path.commonpath([root, path]) != root:
+        raise SystemExit("Refused unsafe sprite path %s: sprite names may only hold letters, digits and single hyphens" % json.dumps(rel))
+    return path
+
+
 def load(out_dir, create=True):
     path = rules_path(out_dir)
     if not os.path.exists(path):
@@ -194,6 +229,10 @@ def load(out_dir, create=True):
         raise SystemExit("%s is not valid JSON%s: %s" % (path, where, getattr(e, "msg", str(e))))
     if not isinstance(data, dict):
         raise SystemExit("%s must hold a JSON object ({...}), not %s" % (path, type(data).__name__))
+    bad = name_problems(data)
+    if bad:
+        raise SystemExit("%s has names that cannot be file names (only letters, digits and single hyphens, e.g. "
+                         "Btn-Close): %s" % (path, "; ".join(bad)))
     if data.get("schema", 1) < 2:
         # Rules files from SLYCE 0.1 carried the old 128..512 default sizes; FUZIO's 32..1024 replace them
         # (sizes someone set by hand are kept). The help text is refreshed too.

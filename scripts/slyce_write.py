@@ -10,6 +10,7 @@ import time
 import slyce_imaging as I
 import slyce_fast as F
 import slyce_png as P
+from slyce_rules import safe_path
 
 from slyce_shapes import PART_MIN_SSIM, decide_size  # noqa: F401
 
@@ -21,11 +22,11 @@ def _write(cands, result, out_dir, prev, min_size, max_size, load, log, artboard
     def folder(el):
         ab = el.get("artboard")
         if multi and ab is not None and artboards and ab < len(artboards):
-            return "Sprites/%s/" % re.sub(r"[^A-Za-z0-9]+", "-", artboards[ab]["name"]).strip("-")
+            return "Sprites/%s/" % (re.sub(r"[^A-Za-z0-9]+", "-", artboards[ab]["name"]).strip("-") or "Artboard%d" % (ab + 1))
         return "Sprites/"
 
     def write_sprite(rel, img):
-        path = os.path.join(out_dir, rel)
+        path = safe_path(out_dir, rel)
         digest = img.digest()
         if prev.get(rel) == digest and os.path.exists(path):
             return digest, "same"

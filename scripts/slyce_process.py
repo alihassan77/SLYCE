@@ -27,6 +27,7 @@ import time
 
 import slyce_imaging as I
 import slyce_png as P
+from slyce_rules import safe_path
 
 from slyce_shapes import soft_fx  # noqa: F401
 from slyce_dupes import _dedupe, name_copies  # noqa: F401
@@ -205,7 +206,12 @@ def process(plan, renders, out_dir, rules, log=print, clean=False):
     if clean:
         # Only files SLYCE itself wrote (listed in the previous manifest) are ever deleted.
         for f in stale:
-            os.remove(os.path.join(out_dir, f))
+            try:
+                path = safe_path(out_dir, f)
+            except SystemExit:
+                result["warnings"].append("--clean left %s alone: not a SLYCE sprite path" % f)
+                continue
+            os.remove(path)
             result["removed"].append(f)
             folder = os.path.dirname(os.path.join(out_dir, f))
             if os.path.isdir(folder) and not os.listdir(folder) and os.path.basename(folder) != "Sprites":
