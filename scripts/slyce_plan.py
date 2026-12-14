@@ -669,12 +669,15 @@ class Planner(object):
                 notes.append("holds the main title text: an image of at most 512 px (FUZIO 12.3)")
             self.add_element(layer, role, merge=pending, hide=hide, parts=parts, notes=notes)
             return
-        if pending:
-            self.warnings.append("%s: dependent layers above group %s were merged with its first element" % (
-                ", ".join(m["name"] for m in pending), layer["name"]))
         first = len(self.elements)
         self.walk(layer["id"])
-        if pending and len(self.elements) > first:
+        if pending and len(self.elements) == first:
+            # Clipped to a group that gives no element (everything inside hidden or skipped): nothing to clip to.
+            for m in pending:
+                self.skip(self.by_id[m["id"]], "empty", "clipped to group %s, which exports nothing" % layer["name"])
+        elif pending:
+            self.warnings.append("%s: dependent layers above group %s were merged with its first element" % (
+                ", ".join(m["name"] for m in pending), layer["name"]))
             el = self.elements[first]
             for m in pending:
                 el["mergeWith"].append({"layerId": m["id"], "name": m["name"], "why": m["why"]})
