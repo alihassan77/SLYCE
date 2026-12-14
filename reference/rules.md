@@ -148,7 +148,7 @@ Files are written only when their pixels changed (`status` new / changed / same)
 
 ## Render cache
 
-Each render's signature is the SHA-1 of its layer ids, variant, hidden layers and, for every layer involved (and everything inside groups), its properties from `tree.json` plus a hash of its 256 px thumbnail's pixels. Unchanged signatures are not rendered again; `--full` ignores the cache. Cache files not used by a kept run are deleted.
+Each render's signature is the SHA-1 of its layer ids, variant, hidden layers and, for every layer involved (and everything inside groups), its properties from `tree.json` plus a hash of its 256 px thumbnail's pixels. Analyse makes thumbnails only where they are needed: no part thumbnails, none for plain visible text without effects (unless a `title` rule exists; its settings describe it), and thumbnails of hidden layers inside a smart object only when the last plan rendered it from its contents (states, headroom); a render from contents whose hidden layers have no thumbnail is cached for that analyse run only. Unchanged signatures are not rendered again; `--full` ignores the cache. Cache files not used by a kept run are deleted.
 
 Smart object copies render once: a plain render of a smart object (no hidden or shown layers, not turned upright, no mask, no smart filters, wholly on the canvas) whose source, size, turn, look (opacity, fill, blend, effects), fraction of a pixel and thumbnail match an earlier one reuses that render moved by whole pixels (`renders.json` `copyOf`). Analysis does the same for thumbnails. Checked on the test PSDs: every such copy's own render was pixel-identical.
 

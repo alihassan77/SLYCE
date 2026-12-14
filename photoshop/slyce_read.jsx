@@ -334,7 +334,7 @@ function slr_topLevelItems() {
 }
 
 // Reads a smart object's contents once: parts in content pixels, with thumbnails. Closed unsaved.
-function slr_readContents(source, layer, thumbsDir, thumbSize, warnings) {
+function slr_readContents(source, layer, thumbsDir, thumbSize, warnings, hiddenThumbs) {
     var contents = sl_openSmartObjectContents(layer.id);
     var parts = [];
     var all = [];
@@ -347,8 +347,10 @@ function slr_readContents(source, layer, thumbsDir, thumbSize, warnings) {
                        visible: listed[k].visible, ownVisible: listed[k].ownVisible, bounds: listed[k].boundsWithEffects });
         }
         // A thumbnail of each hidden layer, so repainting one (same name, same size) is seen as a change and
-        // the renders that show it (states) are drawn again. The contents are closed unsaved below.
-        for (k = 0; k < all.length; k++) {
+        // the renders that show it (states) are drawn again. Only for smart objects the last plan renders from
+        // their contents (states, headroom): other renders from contents are tied to this run instead (slyce.py).
+        // The contents are closed unsaved below.
+        for (k = 0; hiddenThumbs && k < all.length; k++) {
             if (all[k].visible || all[k].kind === "group") continue;
             var hpath = thumbsDir + "/so" + layer.id + "_h" + all[k].id + ".png";
             var hist = contents.activeHistoryState;
@@ -366,15 +368,8 @@ function slr_readContents(source, layer, thumbsDir, thumbSize, warnings) {
         }
         parts = slr_parts(slr_topLevelItems());
         var i;
-        for (i = 0; i < parts.length; i++) {
-            parts[i].contentIds = parts[i].layerIds;
-            try {
-                slr_thumb(contents, { id: parts[i].contentIds[0] }, thumbsDir + "/so" + layer.id + "_" + i + ".png", thumbSize);
-                parts[i].thumb = "thumbs/so" + layer.id + "_" + i + ".png";
-            } catch (e) {
-                warnings.push("No thumbnail for part " + parts[i].name + " of " + layer.name + ": " + sl_errorText(e));
-            }
-        }
+        // No thumbnails of parts: nothing reads them (the plan sheet shows elements, signatures use the layer's own).
+        for (i = 0; i < parts.length; i++) parts[i].contentIds = parts[i].layerIds;
     } finally {
         contents.close(SaveOptions.DONOTSAVECHANGES);
         app.activeDocument = source;
@@ -384,9 +379,13 @@ function slr_readContents(source, layer, thumbsDir, thumbSize, warnings) {
 
 // Smart objects: parts from the contents of the run's PSD copy, placed through the smart object's transform.
 // Only one moved-and-scaled level is split; anything else counts as flattened art.
-function slr_smartCompositions(source, layers, thumbsDir, thumbSize, warnings) {
+function slr_smartCompositions(source, layers, thumbsDir, thumbSize, warnings, contentThumbIds) {
     var cache = {};
     var i, j, layer, t, p, src, sx, sy, cached, parts, part, b, x0, y0, x1, y1;
+    var wantHidden = {};
+    for (i = 0; i < layers.length; i++) {
+        if (layers[i].smartObject && contentThumbIds && contentThumbIds[layers[i].id]) wantHidden[layers[i].smartObject.placedId] = true;
+    }
     for (i = 0; i < layers.length; i++) {
         layer = layers[i];
         if (layer.kind !== "smartObject" || !layer.visible || !layer.smartObject) continue;
@@ -403,7 +402,7 @@ function slr_smartCompositions(source, layers, thumbsDir, thumbSize, warnings) {
         cached = cache[layer.smartObject.placedId];
         if (!cached) {
             try {
-                var read = slr_readContents(source, layer, thumbsDir, thumbSize, warnings);
+                var read = slr_readContents(source, layer, thumbsDir, thumbSize, warnings, !!wantHidden[layer.smartObject.placedId]);
                 cached = { parts: read.parts, contents: read.contents, error: null };
             } catch (e) {
                 warnings.push("Could not open the contents of " + layer.name + ": " + sl_errorText(e));
@@ -663,6 +662,9 @@ function slr_main(job, warnings) {
             if (layer.kind === "adjustment") continue;
             if (layer.boundsWithEffects.width <= 0 || layer.boundsWithEffects.height <= 0) continue;
             if (!layer.visible && !(layer.parentId === null || (byId[layer.parentId] && byId[layer.parentId].visible))) continue;
+            // Plain visible text (no effects) goes to TextMeshPro and its settings describe it fully: no thumbnail,
+            // unless a title rule may turn text into an image.
+            if (layer.kind === "text" && layer.visible && !(layer.effects && layer.effects.length) && !job.textThumbs) continue;
             targets.push(layer);
         }
         var seen = {};
@@ -703,7 +705,9 @@ function slr_main(job, warnings) {
         // Composition: groups from the tree, smart objects from their contents in this copy.
         slr_groupCompositions(layers);
         slr_progress(job, count * 2, count * 2, "Smart object contents");
-        slr_smartCompositions(doc, layers, thumbsDir.fsName, job.thumbSize, warnings);
+        var contentThumbIds = {};
+        for (i = 0; job.contentThumbs && i < job.contentThumbs.length; i++) contentThumbIds[job.contentThumbs[i]] = true;
+        slr_smartCompositions(doc, layers, thumbsDir.fsName, job.thumbSize, warnings, contentThumbIds);
         slr_lap("smartObjects");
 
         try {
@@ -720,7 +724,8 @@ function slr_main(job, warnings) {
         }
 
         slr_lap("documentImages");
-        sl_writeAtomic(job.treePath, JSON.stringify({ schema: 1, document: document, layers: layers, unpacked: unpacked, unpackSignature: unpackSignature }, null, 2));
+        sl_writeAtomic(job.treePath, JSON.stringify({ schema: 1, document: document, layers: layers, unpacked: unpacked, unpackSignature: unpackSignature,
+                                                   contentThumbs: job.contentThumbs || [] }, null, 2));
         slr_progress(job, count * 2, count * 2, "Done");
         return layers.length;
     } finally {

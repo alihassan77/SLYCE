@@ -231,7 +231,17 @@ def unpack_targets(rules):
     return out
 
 
+def content_thumb_ids(ctx):
+    """Layer ids the last plan rendered from their smart object's contents (states, headroom)."""
+    for rid in reversed(ctx.run_ids()):
+        p = os.path.join(ctx.runs, rid, "plan.json")
+        if os.path.exists(p):
+            return sorted(set(e["layerId"] for e in read_json(p).get("elements") or [] if e.get("states") or e.get("hires")))
+    return []
+
+
 def cmd_analyse(ctx, timeout):
+    content_thumbs = content_thumb_ids(ctx)
     run_id = time.strftime("%Y%m%d-%H%M%S")
     run = os.path.join(ctx.runs, run_id)
     os.makedirs(os.path.join(run, "thumbs"), exist_ok=True)
@@ -241,6 +251,8 @@ def cmd_analyse(ctx, timeout):
     shutil.copy2(ctx.psd, copy)
     write_json(os.path.join(run, "source.json"), {"psd": ctx.psd, "size": os.path.getsize(ctx.psd),
                                                    "modified": os.path.getmtime(ctx.psd), "slyce": VERSION})
+    # Smart objects the last plan rendered from their contents (states, headroom): their hidden layers get
+    # thumbnails, so a repaint of one is seen and their renders stay cached across runs.
     removed = ctx.prune()
     log("SLYCE: reading layers in Photoshop (this takes a while on big PSDs)")
     done = run_jsx(run, "read", "slyce_read.jsx", {
@@ -248,6 +260,7 @@ def cmd_analyse(ctx, timeout):
         "thumbsDir": fwd(os.path.join(run, "thumbs")), "thumbSize": 256, "documentThumbSize": 1024,
         "compositePath": fwd(os.path.join(run, "composite.png")), "progressPath": fwd(os.path.join(run, "read_progress.json")),
         "unpack": unpack_targets(ctx.rules),
+        "contentThumbs": content_thumbs, "textThumbs": bool(ctx.rules.get("title")),
     }, timeout)
     return {"run": run_id, "runDir": run, "layers": done.get("layers"), "seconds": done["seconds"], "phases": done.get("phases"),
             "warnings": done.get("warnings"), "prunedRuns": removed}
@@ -307,7 +320,7 @@ def _pixel_digest(path):
     return _DIGESTS[key]
 
 
-def _layer_sig(layer, run, inside=False):
+def _layer_sig(layer, run, inside=False, selective=False):
     """What a render of this layer depends on. inside: the render is drawn from the smart object's contents (a
     state, headroom), where hidden layers may be shown, so their pixels count too (a same-size repaint)."""
     d = dict(layer)
@@ -321,6 +334,10 @@ def _layer_sig(layer, run, inside=False):
             t = c.pop("thumb", None)
             if inside and t and os.path.exists(os.path.join(run, t)):
                 c["_pixels"] = _pixel_digest(os.path.join(run, t))
+            elif selective and inside and not c.get("visible") and c.get("kind") != "group":
+                # No thumbnail of this hidden layer (analyse makes them only for smart objects the last plan
+                # rendered from their contents): a repaint can't be seen, so the render is kept for this run only.
+                c["_run"] = os.path.basename(run)
             contents.append(c)
         d["smartObject"] = dict(so, contents=contents)
     comp = d.get("composition")
@@ -379,11 +396,12 @@ def render_specs(plan, tree, run):
                 spec = {"key": p["key"], "layerIds": p["layerIds"], "hide": [], "variant": "part", "smartObject": None}
                 specs.append((spec, members(p["layerIds"])))
     doc = tree["document"]
+    selective = "contentThumbs" in tree   # analysed with thumbnails of hidden contents only where the last plan needed them
     out = []
     sources = {}
     for spec, ids in specs:
         sig_src = {"spec": dict((k, v) for k, v in spec.items() if k != "key"), "doc": [doc["width"], doc["height"]],
-                   "layers": [_layer_sig(by_id[i], run, spec["variant"] == "soRender") for i in ids]}
+                   "layers": [_layer_sig(by_id[i], run, spec["variant"] == "soRender", selective) for i in ids]}
         spec["sig"] = hashlib.sha1(json.dumps(sig_src, sort_keys=True).encode("utf-8")).hexdigest()[:20]
         # Render each smart object once: a copy that renders exactly like an earlier one (same source, size,
         # turn, look; only moved by whole pixels; wholly on the canvas) reuses that render, moved into place.
@@ -650,7 +668,7 @@ def cmd_check(timeout):
     major = int(str(done.get("version", "0")).split(".")[0])
     return {"photoshop": done.get("version"), "ok": major >= MIN_PS_MAJOR, "openDocuments": done.get("documents"),
             "platform": platform.system(), "python": platform.python_version(), "slyce": VERSION,
-            "numpy": _numpy_version()}
+            "numpy": _numpy_version(), "pillow": _pillow_version()}
 
 
 def _numpy_version():
@@ -659,6 +677,14 @@ def _numpy_version():
         return numpy.__version__
     except ImportError:
         return None   # SLYCE works without it, only slower: `python install_skill.py` installs it
+
+
+def _pillow_version():
+    try:
+        import PIL
+        return PIL.__version__
+    except ImportError:
+        return None   # SLYCE reads PNGs without it, only slower: `python install_skill.py` installs it
 
 
 def main():
