@@ -2,6 +2,14 @@
 
 SLYCE's slicing decisions follow the FUZIO spec (`FUZIO_SPEC.md` sections 8, 9, 10.3, 12.3, 14.3; FUZIO code `Editor/Processing`, `Editor/Imaging`). Section numbers below refer to it. SLYCE adds its own skips for what an engine rebuilds (glows, shadows, mockups, images behind the background).
 
+## Contents
+
+- [slyce_rules.json](#slyce_rulesjson): every rule key and pattern syntax
+- [Plan step](#plan-step-layer-level-slyce_planpy): hidden, text and title, merges, fx names, one-image groups, parts, background as a whole, roles, gradient renders
+- [Process step](#process-step-pixel-level-slyce_processpy): skips (covered, empty, mockup, behind, fx), then by role: tinted fill, 9-slice, gradient box, 3-slice, header split
+  - [Duplicates](#duplicates-103) · [Stacked copies in parts](#stacked-copies-in-parts) · [Verify](#verify) · [Sizing](#sizing-98) · [Parts](#parts-143) · [Writing](#writing)
+- [Render cache](#render-cache): render signatures, smart object copies, saved results
+
 ## slyce_rules.json
 
 Created in the output folder on the first run. Edit it, then run `redo`.
@@ -109,17 +117,29 @@ Then, by role (9.1):
 
 Radial, angle and diamond gradients are not gradient boxes; FUZIO builds radial looks from soft circles (9.5), which needs the kit's soft circle sprite, so SLYCE exports them through the steps above and lists a warning.
 
-**Duplicates** (10.3), after all elements: whole sprites of art, box and composed elements without parts, largest alpha mass first. Pairs are shortlisted by a radial shape profile (8 rings, distance ≤ 0.35); copies of one smart object (same placed id) are always compared. Scale = √(mass ratio) (a copy may not be more than 2 % larger). Exact: identical pixels in one of 8 rotations/mirrors (within 2 per channel, 0.1 % may differ). Otherwise the angle from both principal axes (or every 10° for round shapes), mirrored too, is searched on 48 px copies, refined ±3° in 0.5° steps and ±2 % scale, then drawn at full size and compared (SSIM); a grey source may take a tint. SSIM ≥ 0.985 → reused; 0.96–0.985 → reused and flagged; below → its own sprite. SLYCE also merges sliced sprites with identical collapsed pixels and borders, and a whole box that a sliced sprite draws exactly at its size (the same pill at another width, within 8 per channel). Different drawings of the same object (Charm Quest's two bells: best overlay SSIM 0.72) are not duplicates; the rule `reuse` makes one reuse the other. A copy that still carries a raw layer name (`Group-3`, `Layer-12`, `Rectangle-4`) is named after its source (`Calendar-Ring-2`); a `rename` rule wins.
+### Duplicates (10.3)
 
-**Stacked copies in parts.** Inside an object split into parts, a part with a same-size twin above it at the same place (within 2 px) that the parts above hide completely (at least as opaque over every visible pixel, within 4 levels; 0.2 % may peek out) is skipped as `covered` (an identical gift under its shaded copy). Other hidden parts (a shadow under a gift) still ship: they show when the parts animate.
+After all elements: whole sprites of art, box and composed elements without parts, largest alpha mass first. Pairs are shortlisted by a radial shape profile (8 rings, distance ≤ 0.35); copies of one smart object (same placed id) are always compared. Scale = √(mass ratio) (a copy may not be more than 2 % larger). Exact: identical pixels in one of 8 rotations/mirrors (within 2 per channel, 0.1 % may differ). Otherwise the angle from both principal axes (or every 10° for round shapes), mirrored too, is searched on 48 px copies, refined ±3° in 0.5° steps and ±2 % scale, then drawn at full size and compared (SSIM); a grey source may take a tint. SSIM ≥ 0.985 → reused; 0.96–0.985 → reused and flagged; below → its own sprite. SLYCE also merges sliced sprites with identical collapsed pixels and borders, and a whole box that a sliced sprite draws exactly at its size (the same pill at another width, within 8 per channel). Different drawings of the same object (Charm Quest's two bells: best overlay SSIM 0.72) are not duplicates; the rule `reuse` makes one reuse the other. A copy that still carries a raw layer name (`Group-3`, `Layer-12`, `Rectangle-4`) is named after its source (`Calendar-Ring-2`); a `rename` rule wins.
 
-**Verify** (after every process step, `manifest.verify`): names follow Role-Variant, are unique and are no raw Photoshop names; every sprite file exists at the manifest's size, square power of two within minSize..maxSize (sliced sprites excepted), the title at most 512, the background `backgroundSize`; no stray PNG in `Sprites/`; element sprites and duplicate sources exist; every visible layer (or an ancestor) is an element, merged or hidden in one, a text, or a skip.
+### Stacked copies in parts
+
+Inside an object split into parts, a part with a same-size twin above it at the same place (within 2 px) that the parts above hide completely (at least as opaque over every visible pixel, within 4 levels; 0.2 % may peek out) is skipped as `covered` (an identical gift under its shaded copy). Other hidden parts (a shadow under a gift) still ship: they show when the parts animate.
+
+### Verify
+
+After every process step (`manifest.verify`): names follow Role-Variant, are unique and are no raw Photoshop names; every sprite file exists at the manifest's size, square power of two within minSize..maxSize (sliced sprites excepted), the title at most 512, the background `backgroundSize`; no stray PNG in `Sprites/`; element sprites and duplicate sources exist; every visible layer (or an ancestor) is an element, merged or hidden in one, a text, or a skip.
+
+### Sizing (9.8)
 
 Soft sprites (at least 45 % of their pixels semi-transparent: shadows, glows) round **down** instead (2^floor(log2(side))): they tolerate blur and stay no bigger than their objects. Headroom sprites size from their hi-res contents render (scale in the manifest can exceed 1).
 
-**Sizing** (9.8): `size = 2^round(log2(longest side))`, clamped to `minSize..maxSize` (32–1024). Within ±5 % of the rounding boundary (√2 × 2ⁿ) it rounds up for text and strokes ≤ 2 px. When the size rounds up the art is padded, centred, never upscaled; when it rounds down (or is over the cap) it is downscaled (area average, premultiplied). Sliced sprites round up instead and are never resampled; their borders include the padding. The title is capped at 512 px. Parts use the whole's scale. Backgrounds go into the 2048 square. Over `maxSize` and not sliceable → flagged.
+`size = 2^round(log2(longest side))`, clamped to `minSize..maxSize` (32–1024). Within ±5 % of the rounding boundary (√2 × 2ⁿ) it rounds up for text and strokes ≤ 2 px. When the size rounds up the art is padded, centred, never upscaled; when it rounds down (or is over the cap) it is downscaled (area average, premultiplied). Sliced sprites round up instead and are never resampled; their borders include the padding. The title is capped at 512 px. Parts use the whole's scale. Backgrounds go into the 2048 square. Over `maxSize` and not sliceable → flagged.
 
-**Parts** (14.3): drawn together at their PSD positions they must match the whole (SSIM ≥ 0.70); then only the parts are exported (the whole sprite is not: an object exported in parts ships as its parts, Ali); otherwise they are dropped and the art stays one sprite.
+### Parts (14.3)
+
+Drawn together at their PSD positions they must match the whole (SSIM ≥ 0.70); then only the parts are exported (the whole sprite is not: an object exported in parts ships as its parts, Ali); otherwise they are dropped and the art stays one sprite.
+
+### Writing
 
 Files are written only when their pixels changed (`status` new / changed / same).
 
@@ -127,4 +147,6 @@ Files are written only when their pixels changed (`status` new / changed / same)
 
 Each render's signature is the SHA-1 of its layer ids, variant, hidden layers and, for every layer involved (and everything inside groups), its properties from `tree.json` plus a hash of its 256 px thumbnail's pixels. Unchanged signatures are not rendered again; `--full` ignores the cache. Cache files not used by a kept run are deleted.
 
-**Smart object copies render once.** A plain render of a smart object (no hidden or shown layers, not turned upright, no mask, no smart filters, wholly on the canvas) whose source, size, turn, look (opacity, fill, blend, effects), fraction of a pixel and thumbnail match an earlier one reuses that render moved by whole pixels (`renders.json` `copyOf`). Analysis does the same for thumbnails. Checked on the test PSDs: every such copy's own render was pixel-identical.
+Smart object copies render once: a plain render of a smart object (no hidden or shown layers, not turned upright, no mask, no smart filters, wholly on the canvas) whose source, size, turn, look (opacity, fill, blend, effects), fraction of a pixel and thumbnail match an earlier one reuses that render moved by whole pixels (`renders.json` `copyOf`). Analysis does the same for thumbnails. Checked on the test PSDs: every such copy's own render was pixel-identical.
+
+Slicing, header-split and duplicate-search results are kept too (`.slyce/cache/_results.json`, by pixels and code version), so a re-run only works on what changed.
