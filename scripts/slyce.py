@@ -24,6 +24,7 @@ import json
 import math
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -45,8 +46,59 @@ PS_DIR = os.path.join(SKILL_ROOT, "photoshop")
 MIN_PS_MAJOR = 23
 
 
-def log(msg):
-    print(msg, file=sys.stderr, flush=True)
+_LOG = []   # the open <out>/.slyce/log.txt of this command
+
+
+def log(msg, detail=False):
+    """Progress: every line goes to the command's log file; only stage lines (not detail) reach the screen,
+    which is the agent's context."""
+    if _LOG:
+        _LOG[0].write(msg + "\n")
+        _LOG[0].flush()
+    if not detail:
+        print(msg, file=sys.stderr, flush=True)
+
+
+def open_log(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    while _LOG:
+        _LOG.pop().close()
+    _LOG.append(open(path, "w", encoding="utf-8"))
+    _LOG[0].write("SLYCE %s  %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), " ".join(sys.argv[1:])))
+    return path
+
+
+_NAME_LIKE = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+|'[^']*'|\d+(?:\.\d+)?")
+
+
+def collapse(lines, limit=15):
+    """Messages for the screen, each kind once: lines that differ only in names and numbers become the first
+    one plus the other subjects (`... (similar: Booster-Hand, Booster-Shuffle)`). The full list stays in the
+    manifest and the log."""
+    groups = []
+    index = {}
+    for line in lines or []:
+        subject, _, rest = line.partition(" ")
+        key = _NAME_LIKE.sub("#", rest)
+        if key not in index:
+            index[key] = len(groups)
+            groups.append([line, []])
+        else:
+            groups[index[key]][1].append(subject.rstrip(":"))
+    out = []
+    for first, others in groups:
+        if not others:
+            out.append(first)
+            continue
+        named = len(set(others)) == len(others) and first.partition(" ")[0].rstrip(":") not in others
+        if named:
+            more = ", ".join(others[:6]) + (" and %d more" % (len(others) - 6) if len(others) > 6 else "")
+            out.append("%s (similar: %s)" % (first, more))
+        else:
+            out.append("%s (+%d more like this)" % (first, len(others)))
+    if len(out) > limit:
+        out = out[:limit] + ["... %d more kinds: see manifest.json / .slyce/log.txt" % (len(out) - limit)]
+    return out
 
 
 def fwd(p):
@@ -225,7 +277,7 @@ def cmd_plan(ctx, run):
         cats[s["category"]] = cats.get(s["category"], 0) + 1
     return {"run": os.path.basename(run), "elements": len(plan["elements"]), "planBrief": brief,
             "parts": sum(len(e["parts"]) for e in plan["elements"]), "texts": len(plan["texts"]),
-            "skipped": cats, "hiddenOnSheet": len(hidden_n), "warnings": plan["warnings"], "planSheet": sheet,
+            "skipped": cats, "hiddenOnSheet": len(hidden_n), "warnings": collapse(plan["warnings"]), "planSheet": sheet,
             "documentPreview": os.path.join(run, "thumbs", "_document.png")}
 
 
@@ -408,7 +460,7 @@ def cmd_export(ctx, run, full, timeout):
     _prune_cache(ctx)
     copies = sum(1 for s in specs if s.get("copyOf"))
     return {"run": os.path.basename(run), "renders": len(specs), "rendered": len(todo), "copies": copies,
-            "fromCache": len(specs) - len(todo) - copies, "seconds": done["seconds"] if done else 0, "errors": errors}
+            "fromCache": len(specs) - len(todo) - copies, "seconds": done["seconds"] if done else 0, "errors": collapse(errors)}
 
 
 # The Photoshop code that draws renders. Changing it makes every cached render stale: each cache entry records
@@ -497,7 +549,8 @@ def cmd_process(ctx, run, clean=False):
     plan = read_json(os.path.join(run, "plan.json"))
     renders = read_json(os.path.join(run, "renders.json"))
     log("SLYCE: processing %d elements" % len(plan["elements"]))
-    res = slyce_process.process(plan, renders, ctx.out, ctx.rules, log=log, clean=clean)
+    res = slyce_process.process(plan, renders, ctx.out, ctx.rules, clean=clean,
+                                log=lambda m: log(m, detail=m.startswith("  ") or "deciding..." in m))
     manifest = {
         "slyce": VERSION, "psd": ctx.psd, "run": os.path.basename(run), "root": plan["rootName"],
         "document": {"width": plan["document"]["width"], "height": plan["document"]["height"]},
@@ -524,7 +577,11 @@ def cmd_process(ctx, run, clean=False):
     out = {"output": ctx.out, "review": review, "manifest": os.path.join(ctx.out, "manifest.json"),
            "reviewSheet": review_sheet, "composite": os.path.join(run, "composite.png"), "files": status}
     out.update(manifest["summary"])
-    out.update({"stale": res["stale"], "removed": res["removed"], "warnings": res["warnings"], "verify": manifest["verify"]})
+    v = manifest["verify"]
+    out.update({"stale": res["stale"], "removed": res["removed"], "warnings": collapse(res["warnings"]),
+                "verify": dict(v, issues=collapse(v.get("issues"))) if v.get("issues") else v})
+    if len(out["warnings"]) < len(res["warnings"]):
+        out["warningsTotal"] = len(res["warnings"])   # all of them: manifest.json "warnings"
     return out
 
 
@@ -538,7 +595,7 @@ def cmd_verify(ctx, run, manifest=None):
     res = slyce_verify.verify(ctx.out, manifest, plan, tree, ctx.rules)
     log("SLYCE verify: %s" % ("pass" if res["pass"] else "%d issues" % len(res["issues"])))
     for i in res["issues"]:
-        log("  " + i)
+        log("  " + i, detail=True)   # the issues reach the screen once, in the command's JSON
     return res
 
 
@@ -618,6 +675,7 @@ def main():
         sys.exit(0 if all(r["pass"] for r in results) else 1)
     ctx = Ctx(a.psd, a.out)
     ctx.prune_copies()
+    open_log(os.path.join(ctx.state, "log.txt"))
     result = {}
     timings = {}
     started = time.time()
@@ -648,6 +706,7 @@ def main():
             result["process"] = timed("process", cmd_process, ctx, run, a.clean)
     timings["total"] = round(time.time() - started, 1)
     result["timings"] = timings
+    result["log"] = _LOG[0].name if _LOG else None   # every progress line, per element
     _log_timings(ctx, a.cmd, result)
     print(json.dumps(result, indent=2))
 
