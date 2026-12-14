@@ -605,8 +605,17 @@ function slr_main(job, warnings) {
     slr_lap("prepare");
     var doc = app.open(copy);
     slr_lap("open");
+    var unpacked = [];
+    var unpackSignature = null;
     try {
         app.activeDocument = doc;
+        if (job.unpack && job.unpack.length) {
+            unpacked = sl_unpackSmartObjects(job.unpack);
+            for (i = 0; i < unpacked.length; i++)
+                if (unpacked[i].status !== "ok") warnings.push("Could not unpack " + unpacked[i].target + ": " + unpacked[i].error);
+            unpackSignature = sl_layerSignature();
+            slr_lap("unpack");
+        }
         var document = {
             width: Math.round(doc.width.as("px")),
             height: Math.round(doc.height.as("px")),
@@ -711,7 +720,7 @@ function slr_main(job, warnings) {
         }
 
         slr_lap("documentImages");
-        sl_writeAtomic(job.treePath, JSON.stringify({ schema: 1, document: document, layers: layers }, null, 2));
+        sl_writeAtomic(job.treePath, JSON.stringify({ schema: 1, document: document, layers: layers, unpacked: unpacked, unpackSignature: unpackSignature }, null, 2));
         slr_progress(job, count * 2, count * 2, "Done");
         return layers.length;
     } finally {

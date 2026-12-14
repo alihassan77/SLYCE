@@ -148,6 +148,14 @@ function slx_main(job, warnings) {
     var source = app.open(copy);
     try {
         app.activeDocument = source;
+        // Rule "unpack": the same Convert to Layers as when the PSD was read, checked to give the same layers.
+        if (job.unpack && job.unpack.length) {
+            var un = sl_unpackSmartObjects(job.unpack);
+            for (i = 0; i < un.length; i++)
+                if (un[i].status !== "ok") throw new Error("Could not unpack " + un[i].target + " again: " + un[i].error);
+            if (sl_layerSignature() !== job.unpackSignature)
+                throw new Error("Unpacking gave different layers than when the PSD was read: run analyse again.");
+        }
         for (i = 0; i < job.elements.length; i++) {
             var element = job.elements[i];
             var item = { key: element.key, file: element.file, bounds: null, status: "error", error: null, attempts: 0 };

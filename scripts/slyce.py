@@ -222,6 +222,15 @@ class Ctx(object):
         return removed
 
 
+def unpack_targets(rules):
+    """Rule `unpack` for Photoshop: "id:<n>" as the number n, anything else as an exact layer name."""
+    out = []
+    for p in rules.get("unpack") or []:
+        p = str(p).strip()
+        out.append(int(p[3:]) if p.lower().startswith("id:") and p[3:].isdigit() else p)
+    return out
+
+
 def cmd_analyse(ctx, timeout):
     run_id = time.strftime("%Y%m%d-%H%M%S")
     run = os.path.join(ctx.runs, run_id)
@@ -238,6 +247,7 @@ def cmd_analyse(ctx, timeout):
         "psdCopy": fwd(copy), "runDir": fwd(run), "treePath": fwd(os.path.join(run, "tree.json")),
         "thumbsDir": fwd(os.path.join(run, "thumbs")), "thumbSize": 256, "documentThumbSize": 1024,
         "compositePath": fwd(os.path.join(run, "composite.png")), "progressPath": fwd(os.path.join(run, "read_progress.json")),
+        "unpack": unpack_targets(ctx.rules),
     }, timeout)
     return {"run": run_id, "runDir": run, "layers": done.get("layers"), "seconds": done["seconds"], "phases": done.get("phases"),
             "warnings": done.get("warnings"), "prunedRuns": removed}
@@ -451,6 +461,8 @@ def cmd_export(ctx, run, full, timeout):
         done = run_jsx(run, "export", "slyce_export.jsx", {
             "psdCopy": fwd(os.path.join(run, "psd_copy" + ext)), "runDir": fwd(run), "elements": todo,
             "logPath": fwd(os.path.join(run, "export_log.json")),
+            "unpack": [u["id"] for u in tree.get("unpacked") or [] if u.get("status") == "ok"],
+            "unpackSignature": tree.get("unpackSignature"),
         }, timeout)
         for item in read_json(os.path.join(run, "export_log.json"))["items"]:
             sig = os.path.splitext(os.path.basename(item["file"]))[0]
