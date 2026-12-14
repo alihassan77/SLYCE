@@ -40,6 +40,8 @@ def _suffix_names(cands, warnings):
 
 
 def _write(cands, result, out_dir, prev, min_size, max_size, load, log, artboards=None, artboard_folders=True):
+    """Writes every sprite (sources first, so a copy can use its source's upright rect) and fills result:
+    elements, sprites, duplicates, tinted fills, gradients, skips and warnings."""
     used = sorted(set(c["el"].get("artboard") for c in cands if not c["dup"] and c["sprites"]), key=lambda v: (v is None, v))
     multi = len([a for a in used if a is not None]) > 1 and bool(artboard_folders)
 
@@ -62,131 +64,24 @@ def _write(cands, result, out_dir, prev, min_size, max_size, load, log, artboard
     families = _family_targets(cands, min_size, max_size)
     canvas_fams = _canvas_targets(cands)
     _suffix_names(cands, result["warnings"])
-    # Sources first, so a copy can use its source's upright rect.
     cands = sorted(cands, key=lambda c: 1 if c["dup"] else 0)
     for c in cands:
         el = c["el"]
         entry = {"name": el["name"], "layerId": el["layerId"], "path": el["path"], "role": c["role"], "treatment": c["treatment"],
                  "placed": c["placed"], "decisions": c["decisions"] + el.get("notes", []), "rules": el.get("rules", []),
                  "review": c["review"], "sprites": []}
-        if c.get("kit"):
-            result["tintedFills"].append(c["kit"])
-            result["skipped"].append({"layerId": el["layerId"], "name": el["name"], "path": el["path"], "kind": el["kind"],
-                                      "category": "tintedFill", "reason": "flat %s %s: tinted %s" % (c["kit"]["color"], c["kit"]["shape"], c["kit"]["sprite"]),
-                                      "bounds": el.get("bounds")})
-        if c.get("gradient"):
-            if c["dup"] and c["gradient"].get("frame"):
-                # merged gradient boxes share the source's frame
-                src = by_name.get(c["dup"]["source"])
-                c["gradient"]["frame"] = (src or {}).get("spriteNames", {}).get("-Frame") or c["dup"]["source"] + "-Frame"
-                c["gradient"]["duplicateOf"] = c["dup"]["source"]
-            result["gradients"].append(c["gradient"])
-            if c["gradient"].get("source") == "background gradient":
-                g2 = c["gradient"]["fill"]["gradient2"]
-                result["skipped"].append({"layerId": el["layerId"], "name": el["name"], "path": el["path"], "kind": el["kind"],
-                                          "category": "gradient", "reason": "background that is only a %s gradient %s: rebuild in Unity" % (
-                                              g2["gradientType"].lower(), " -> ".join(k["color"] for k in g2["colorKeys"])),
-                                          "bounds": el.get("bounds")})
+        _list_kit_and_gradient(c, el, result, by_name)
         if c["dup"]:
-            d = dict(name=el["name"], layerId=el["layerId"], path=el["path"], placed=c["placed"])
-            d.update(c["dup"])
-            if d.get("angle") is not None:
-                a = d["angle"] % 360
-                d["rotation"] = round(a - 360 if a > 180 else a, 2)   # signed, like sprites' `rotation`
-            src = by_name.get(d.get("source"))
-            so = el.get("smartObject") or {}
-            if src is not None and src.get("uprightPlaced") and so.get("centre"):
-                sp_, sc_ = src["uprightPlaced"]
-                k = d.get("scale") or 1.0
-                cx, cy = so["centre"]
-                d["pivot"] = [round(cx, 2), round(cy, 2)]
-                d["placed"] = {"x": int(round(cx + (sp_["x"] - sc_[0]) * k)), "y": int(round(cy + (sp_["y"] - sc_[1]) * k)),
-                               "width": int(round(sp_["width"] * k)), "height": int(round(sp_["height"] * k))}
-            result["duplicates"].append(d)
-            entry["treatment"] = "duplicate"
-            entry["duplicate"] = c["dup"]
-            if d.get("review"):
-                result["warnings"].append("%s reuses %s's sprite at similarity %.3f: check it looks the same" % (el["name"], d["source"], d["similarity"]))
-            result["elements"].append(entry)
-            log("  %-32s duplicate of %s (%s)" % (el["name"], d["source"], d["match"]))
+            _list_duplicate(c, el, entry, result, by_name)
+            log("  %-32s duplicate of %s (%s)" % (el["name"], c["dup"]["source"], c["dup"]["match"]))
             continue
         whole_scale = 1.0
         for sp in c["sprites"]:
             name = c.get("spriteNames", {}).get(sp["suffix"]) or el["name"] + sp["suffix"]
-            img, sliced = sp["img"], sp["borders"] is not None
-            placed_w = float(img.w)
-            if id(sp) in canvas_fams:
-                fimg, fb, note = canvas_fams[id(sp)]
-                entry["decisions"].append(note)
-                sp = dict(sp, img=fimg, borders=fb)
-                img = fimg
-            alt = ":hires" if el.get("hires") else (":upright" if el.get("uprightRender") else None)
-            if sp["purpose"] == "main" and not sliced and alt and c["treatment"] == "whole":
-                hi, hx, hy = load(el["key"] + alt)
-                hx, hy = hx or 0, hy or 0
-                if hi is not None:
-                    img = hi
-                    placed_w = hi.w / float((el.get("hires") or {}).get("scale") or 1.0)
-                    if ((el.get("hires") or {}).get("scale") or 1.0) > 1.05:
-                        entry["decisions"].append("headroom: pixels from the smart object's contents at %dx%d (placed %dx%d)" % (
-                            hi.w, hi.h, c["placed"]["width"], c["placed"]["height"]))
-                else:
-                    entry["review"].append("%s render failed: exported as placed instead" % alt.strip(":"))
+            sliced = sp["borders"] is not None
+            sp, img, placed_w, hx, hy = _sprite_pixels(c, el, entry, sp, sliced, canvas_fams, load)
             rel = folder(el) + "%s.png" % name
-            info = {"scale": 1.0}
-            if sp["background"] and sliced:
-                final = img
-                info.update(texture={"width": img.w, "height": img.h}, content={"x": 0, "y": 0, "width": img.w, "height": img.h},
-                            background=True, borders=sp["borders"], slice=sp["borders"])
-            elif sp["background"]:
-                # Backgrounds as a whole: fitted (aspect kept) and padded into one square, e.g. a 1870x2436 tablet
-                # background -> 1572x2048 inside 2048x2048. The Image keeps the placed size.
-                size = c["bgSize"]
-                f = min(1.0, size / float(max(img.w, img.h)))
-                work = img if f >= 0.999 else P.resize_area(img, max(1, int(round(img.w * f))), max(1, int(round(img.h * f))))
-                final = P.pad_center(work, size, size)
-                cx, cy = (size - work.w) // 2, (size - work.h) // 2
-                info.update(texture={"width": size, "height": size}, content={"x": cx, "y": cy, "width": work.w, "height": work.h},
-                            scale=round(work.w / float(img.w), 4), background=True,
-                            sizing="background as a whole: fitted and padded into %d x %d" % (size, size))
-            elif families.get(el.get("family")) and sp["purpose"] == "main" and not sliced:
-                # sameSize family (Ali, Daily Login): interchangeable items share the biggest slot's size, so a
-                # booster placed small still looks right when the developer moves it into the big card.
-                size, target = families[el["family"]]
-                side = max(img.w, img.h)
-                if side > target:
-                    f = target / float(side)
-                    work = P.resize_area(img, max(1, int(round(img.w * f))), max(1, int(round(img.h * f))))
-                else:
-                    work = img
-                    if side < 0.95 * target:
-                        c["review"].append("family %s: source is %d px, smaller than the family's %d px; padded, not upscaled "
-                                           "(ask the artist for a bigger source)" % (el["family"], side, target))
-                final = P.pad_center(work, size, size)
-                cx, cy = (size - work.w) // 2, (size - work.h) // 2
-                info.update(texture={"width": size, "height": size}, content={"x": cx, "y": cy, "width": work.w, "height": work.h},
-                            scale=round(work.w / placed_w, 4), family=el["family"],
-                            sizing="family %s: %d px content in %d, like the biggest slot" % (el["family"], target, size))
-            else:
-                cap = sp["cap"] or max_size
-                vis = [v for v in img.alpha() if v >= 8]
-                soft = bool(vis) and sum(1 for v in vis if v < 200) / float(len(vis)) >= 0.45
-                sz = decide_size(max(img.w, img.h), sliced, c["keepDetail"], min_size, max_size, cap, soft, c.get("stroked"))
-                work = img
-                if sz["scale"] < 1 and not sliced:
-                    work = P.resize_area(img, max(1, int(round(img.w * sz["scale"]))), max(1, int(round(img.h * sz["scale"]))))
-                size = max(sz["size"], work.w, work.h)
-                final = P.pad_center(work, size, size)
-                cx, cy = (size - work.w) // 2, (size - work.h) // 2
-                info.update(texture={"width": size, "height": size}, content={"x": cx, "y": cy, "width": work.w, "height": work.h},
-                            scale=round(work.w / placed_w, 4), sizing=sz["reason"])
-                if sliced:
-                    b = sp["borders"]
-                    info["borders"] = {"left": b["left"] + cx, "right": b["right"] + (size - cx - work.w),
-                                       "top": b["top"] + cy, "bottom": b["bottom"] + (size - cy - work.h)}
-                    info["slice"] = b
-                if sz.get("oversized"):
-                    c["review"].append("%s is over %d px and could not be sliced" % (name, max_size))
+            final, info = _fit_sprite(c, el, sp, img, sliced, placed_w, name, families, min_size, max_size)
             if sp["purpose"] == "main":
                 whole_scale = info["scale"]
             if sp["purpose"] == "main" and el.get("parts") and not c.get("_partsDone"):
@@ -198,22 +93,7 @@ def _write(cands, result, out_dir, prev, min_size, max_size, load, log, artboard
                     entry["review"] = c["review"]
                     continue
             digest, status = write_sprite(rel, final)
-            s = {"name": name, "file": rel, "element": el["name"], "layerId": el["layerId"], "path": el["path"], "role": c["role"],
-                 "purpose": sp["purpose"], "kind": sp["kind"], "axis": sp["axis"], "placed": sp["placed"], "status": status,
-                 "digest": digest, "mergeWith": el.get("mergeWith"), "notes": entry["decisions"], "rules": entry["rules"]}
-            if el.get("gradient") and sp["purpose"] == "frame":
-                s["gradient"] = el["gradient"]
-            if el.get("upright") and sp["purpose"] == "main" and img is not sp["img"]:
-                # The sprite is drawn straight: placed is its upright rect in PSD pixels; Unity rotates it by
-                # `rotation` (degrees, clockwise on screen) around `pivot` (the smart object's centre).
-                u = el["upright"]
-                hsc = (el.get("hires") or {}).get("scale") or 1.0
-                s["rotation"] = u["rotation"]
-                s["pivot"] = [round(u["centre"][0], 2), round(u["centre"][1], 2)]
-                s["placed"] = {"x": hx, "y": hy, "width": int(round(img.w / hsc)), "height": int(round(img.h / hsc))}
-                c["uprightPlaced"] = (s["placed"], u["centre"])
-            s.update(info)
-            result["sprites"].append(s)
+            result["sprites"].append(_sprite_entry(c, el, entry, sp, img, name, rel, status, digest, info, hx, hy))
             entry["sprites"].append(name)
         if not c.get("_partsDone"):
             _parts(c, el, entry, result, whole_scale, min_size, max_size, load, write_sprite, folder(el))
@@ -222,6 +102,160 @@ def _write(cands, result, out_dir, prev, min_size, max_size, load, log, artboard
         if entry["review"]:
             result["warnings"].extend("%s: %s" % (el["name"], r) for r in entry["review"])
         log("  %-32s %s" % (el["name"], entry["treatment"]))
+
+
+def _list_kit_and_gradient(c, el, result, by_name):
+    """A tinted fill goes to tintedFills (and skipped); a gradient to gradients (a merged gradient box shares its
+    source's frame; a background that is only a gradient is also skipped)."""
+    if c.get("kit"):
+        result["tintedFills"].append(c["kit"])
+        result["skipped"].append({"layerId": el["layerId"], "name": el["name"], "path": el["path"], "kind": el["kind"],
+                                  "category": "tintedFill", "reason": "flat %s %s: tinted %s" % (c["kit"]["color"], c["kit"]["shape"], c["kit"]["sprite"]),
+                                  "bounds": el.get("bounds")})
+    if c.get("gradient"):
+        if c["dup"] and c["gradient"].get("frame"):
+            src = by_name.get(c["dup"]["source"])
+            c["gradient"]["frame"] = (src or {}).get("spriteNames", {}).get("-Frame") or c["dup"]["source"] + "-Frame"
+            c["gradient"]["duplicateOf"] = c["dup"]["source"]
+        result["gradients"].append(c["gradient"])
+        if c["gradient"].get("source") == "background gradient":
+            g2 = c["gradient"]["fill"]["gradient2"]
+            result["skipped"].append({"layerId": el["layerId"], "name": el["name"], "path": el["path"], "kind": el["kind"],
+                                      "category": "gradient", "reason": "background that is only a %s gradient %s: rebuild in Unity" % (
+                                          g2["gradientType"].lower(), " -> ".join(k["color"] for k in g2["colorKeys"])),
+                                      "bounds": el.get("bounds")})
+
+
+def _list_duplicate(c, el, entry, result, by_name):
+    """A copy reuses its source's sprite: listed in duplicates (signed rotation; an upright source gives the copy
+    its own pivot and upright rect) and as an element with treatment duplicate."""
+    d = dict(name=el["name"], layerId=el["layerId"], path=el["path"], placed=c["placed"])
+    d.update(c["dup"])
+    if d.get("angle") is not None:
+        a = d["angle"] % 360
+        d["rotation"] = round(a - 360 if a > 180 else a, 2)   # signed, like sprites' `rotation`
+    src = by_name.get(d.get("source"))
+    so = el.get("smartObject") or {}
+    if src is not None and src.get("uprightPlaced") and so.get("centre"):
+        sp_, sc_ = src["uprightPlaced"]
+        k = d.get("scale") or 1.0
+        cx, cy = so["centre"]
+        d["pivot"] = [round(cx, 2), round(cy, 2)]
+        d["placed"] = {"x": int(round(cx + (sp_["x"] - sc_[0]) * k)), "y": int(round(cy + (sp_["y"] - sc_[1]) * k)),
+                       "width": int(round(sp_["width"] * k)), "height": int(round(sp_["height"] * k))}
+    result["duplicates"].append(d)
+    entry["treatment"] = "duplicate"
+    entry["duplicate"] = c["dup"]
+    if d.get("review"):
+        result["warnings"].append("%s reuses %s's sprite at similarity %.3f: check it looks the same" % (el["name"], d["source"], d["similarity"]))
+    result["elements"].append(entry)
+
+
+def _sprite_pixels(c, el, entry, sp, sliced, canvas_fams, load):
+    """The pixels a sprite is made from: a sameCanvas member's lined-up canvas, or for a whole main sprite the
+    headroom (:hires) or upright render when there is one. Returns (sp, img, placed width, hires x, hires y)."""
+    img = sp["img"]
+    placed_w = float(img.w)
+    hx = hy = None
+    if id(sp) in canvas_fams:
+        fimg, fb, note = canvas_fams[id(sp)]
+        entry["decisions"].append(note)
+        sp = dict(sp, img=fimg, borders=fb)
+        img = fimg
+    alt = ":hires" if el.get("hires") else (":upright" if el.get("uprightRender") else None)
+    if sp["purpose"] == "main" and not sliced and alt and c["treatment"] == "whole":
+        hi, hx, hy = load(el["key"] + alt)
+        hx, hy = hx or 0, hy or 0
+        if hi is not None:
+            img = hi
+            placed_w = hi.w / float((el.get("hires") or {}).get("scale") or 1.0)
+            if ((el.get("hires") or {}).get("scale") or 1.0) > 1.05:
+                entry["decisions"].append("headroom: pixels from the smart object's contents at %dx%d (placed %dx%d)" % (
+                    hi.w, hi.h, c["placed"]["width"], c["placed"]["height"]))
+        else:
+            entry["review"].append("%s render failed: exported as placed instead" % alt.strip(":"))
+    return sp, img, placed_w, hx, hy
+
+
+def _fit_sprite(c, el, sp, img, sliced, placed_w, name, families, min_size, max_size):
+    """The square texture for a sprite and its size info: a background fitted and padded into backgroundSize, a
+    sameSize family member at the biggest slot's size, otherwise the power-of-two size (9.8; sliced sprites are
+    padded, never resampled). Returns (texture image, info)."""
+    info = {"scale": 1.0}
+    if sp["background"] and sliced:
+        final = img
+        info.update(texture={"width": img.w, "height": img.h}, content={"x": 0, "y": 0, "width": img.w, "height": img.h},
+                    background=True, borders=sp["borders"], slice=sp["borders"])
+    elif sp["background"]:
+        # Backgrounds as a whole: fitted (aspect kept) and padded into one square, e.g. a 1870x2436 tablet
+        # background -> 1572x2048 inside 2048x2048. The Image keeps the placed size.
+        size = c["bgSize"]
+        f = min(1.0, size / float(max(img.w, img.h)))
+        work = img if f >= 0.999 else P.resize_area(img, max(1, int(round(img.w * f))), max(1, int(round(img.h * f))))
+        final = P.pad_center(work, size, size)
+        cx, cy = (size - work.w) // 2, (size - work.h) // 2
+        info.update(texture={"width": size, "height": size}, content={"x": cx, "y": cy, "width": work.w, "height": work.h},
+                    scale=round(work.w / float(img.w), 4), background=True,
+                    sizing="background as a whole: fitted and padded into %d x %d" % (size, size))
+    elif families.get(el.get("family")) and sp["purpose"] == "main" and not sliced:
+        # sameSize family (Ali, Daily Login): interchangeable items share the biggest slot's size, so a
+        # booster placed small still looks right when the developer moves it into the big card.
+        size, target = families[el["family"]]
+        side = max(img.w, img.h)
+        if side > target:
+            f = target / float(side)
+            work = P.resize_area(img, max(1, int(round(img.w * f))), max(1, int(round(img.h * f))))
+        else:
+            work = img
+            if side < 0.95 * target:
+                c["review"].append("family %s: source is %d px, smaller than the family's %d px; padded, not upscaled "
+                                   "(ask the artist for a bigger source)" % (el["family"], side, target))
+        final = P.pad_center(work, size, size)
+        cx, cy = (size - work.w) // 2, (size - work.h) // 2
+        info.update(texture={"width": size, "height": size}, content={"x": cx, "y": cy, "width": work.w, "height": work.h},
+                    scale=round(work.w / placed_w, 4), family=el["family"],
+                    sizing="family %s: %d px content in %d, like the biggest slot" % (el["family"], target, size))
+    else:
+        cap = sp["cap"] or max_size
+        vis = [v for v in img.alpha() if v >= 8]
+        soft = bool(vis) and sum(1 for v in vis if v < 200) / float(len(vis)) >= 0.45
+        sz = decide_size(max(img.w, img.h), sliced, c["keepDetail"], min_size, max_size, cap, soft, c.get("stroked"))
+        work = img
+        if sz["scale"] < 1 and not sliced:
+            work = P.resize_area(img, max(1, int(round(img.w * sz["scale"]))), max(1, int(round(img.h * sz["scale"]))))
+        size = max(sz["size"], work.w, work.h)
+        final = P.pad_center(work, size, size)
+        cx, cy = (size - work.w) // 2, (size - work.h) // 2
+        info.update(texture={"width": size, "height": size}, content={"x": cx, "y": cy, "width": work.w, "height": work.h},
+                    scale=round(work.w / placed_w, 4), sizing=sz["reason"])
+        if sliced:
+            b = sp["borders"]
+            info["borders"] = {"left": b["left"] + cx, "right": b["right"] + (size - cx - work.w),
+                               "top": b["top"] + cy, "bottom": b["bottom"] + (size - cy - work.h)}
+            info["slice"] = b
+        if sz.get("oversized"):
+            c["review"].append("%s is over %d px and could not be sliced" % (name, max_size))
+    return final, info
+
+
+def _sprite_entry(c, el, entry, sp, img, name, rel, status, digest, info, hx, hy):
+    """The manifest record of one written sprite; an upright sprite gets rotation, pivot and its upright rect."""
+    s = {"name": name, "file": rel, "element": el["name"], "layerId": el["layerId"], "path": el["path"], "role": c["role"],
+         "purpose": sp["purpose"], "kind": sp["kind"], "axis": sp["axis"], "placed": sp["placed"], "status": status,
+         "digest": digest, "mergeWith": el.get("mergeWith"), "notes": entry["decisions"], "rules": entry["rules"]}
+    if el.get("gradient") and sp["purpose"] == "frame":
+        s["gradient"] = el["gradient"]
+    if el.get("upright") and sp["purpose"] == "main" and img is not sp["img"]:
+        # The sprite is drawn straight: placed is its upright rect in PSD pixels; Unity rotates it by
+        # `rotation` (degrees, clockwise on screen) around `pivot` (the smart object's centre).
+        u = el["upright"]
+        hsc = (el.get("hires") or {}).get("scale") or 1.0
+        s["rotation"] = u["rotation"]
+        s["pivot"] = [round(u["centre"][0], 2), round(u["centre"][1], 2)]
+        s["placed"] = {"x": hx, "y": hy, "width": int(round(img.w / hsc)), "height": int(round(img.h / hsc))}
+        c["uprightPlaced"] = (s["placed"], u["centre"])
+    s.update(info)
+    return s
 
 
 def _inner_span(img, axis, at, along):
