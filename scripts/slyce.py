@@ -357,6 +357,7 @@ def cmd_export(ctx, run, full, timeout):
     plan = read_json(os.path.join(run, "plan.json"))
     tree = read_json(os.path.join(run, "tree.json"))
     os.makedirs(ctx.cache, exist_ok=True)
+    adopt_cache(ctx.cache)
     specs = render_specs(plan, tree, run)
     ext = os.path.splitext(ctx.psd)[1].lower()
     todo = []
@@ -365,7 +366,7 @@ def cmd_export(ctx, run, full, timeout):
         meta = os.path.join(ctx.cache, s["sig"] + ".json")
         if s.get("copyOf"):
             continue  # a smart object copy: its source's render, moved (see cached_renders)
-        if full or not (os.path.exists(png) and os.path.exists(meta)):
+        if full or cache_meta(ctx.cache, s["sig"]) is None:
             job_el = {"key": s["key"], "file": fwd(png), "layerIds": s["layerIds"], "hide": s["hide"], "variant": s["variant"],
                       "show": s.get("show") or []}
             if s["smartObject"]:
@@ -387,7 +388,7 @@ def cmd_export(ctx, run, full, timeout):
         for item in read_json(os.path.join(run, "export_log.json"))["items"]:
             sig = os.path.splitext(os.path.basename(item["file"]))[0]
             if item["status"] == "ok":
-                write_json(os.path.join(ctx.cache, sig + ".json"), {"bounds": item["bounds"]})
+                write_json(os.path.join(ctx.cache, sig + ".json"), {"bounds": item["bounds"], "scripts": scripts_sig()})
             else:
                 write_json(os.path.join(run, "render_error_%s.json" % item["key"].replace(".", "_").replace(":", "_")), item)
     renders, errors = cached_renders(specs, ctx.cache, run)
@@ -396,6 +397,48 @@ def cmd_export(ctx, run, full, timeout):
     copies = sum(1 for s in specs if s.get("copyOf"))
     return {"run": os.path.basename(run), "renders": len(specs), "rendered": len(todo), "copies": copies,
             "fromCache": len(specs) - len(todo) - copies, "seconds": done["seconds"] if done else 0, "errors": errors}
+
+
+# The Photoshop code that draws renders. Changing it makes every cached render stale: each cache entry records
+# the fingerprint of the scripts that drew it (entries from before this existed: <cache>/_scripts.txt).
+RENDER_SCRIPTS = ("slyce_export.jsx", "slyce_common.jsx", "json2.jsx")
+_SCRIPTS_SIG = []
+
+
+def scripts_sig():
+    if not _SCRIPTS_SIG:
+        h = hashlib.sha1()
+        for name in RENDER_SCRIPTS:
+            with open(os.path.join(PS_DIR, name), "rb") as f:
+                h.update(f.read().replace(b"\r\n", b"\n"))
+        _SCRIPTS_SIG.append(h.hexdigest()[:20])
+    return _SCRIPTS_SIG[0]
+
+
+def _legacy_stamp(cache):
+    p = os.path.join(cache, "_scripts.txt")
+    if os.path.exists(p):
+        with open(p, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    return None
+
+
+def adopt_cache(cache):
+    """Cache entries made before renders recorded their scripts were drawn by the scripts present when this
+    first runs; remember that, so a later script change makes them stale too."""
+    if os.path.isdir(cache) and _legacy_stamp(cache) is None:
+        with open(os.path.join(cache, "_scripts.txt"), "w", encoding="utf-8") as f:
+            f.write(scripts_sig())
+
+
+def cache_meta(cache, sig):
+    """The cached render's meta (bounds) when it exists and was drawn by today's Photoshop scripts, else None."""
+    meta, png = os.path.join(cache, sig + ".json"), os.path.join(cache, sig + ".png")
+    if not (os.path.exists(meta) and os.path.exists(png)):
+        return None
+    m = read_json(meta)
+    drawn_by = m.get("scripts") or _legacy_stamp(cache) or scripts_sig()
+    return m if drawn_by == scripts_sig() else None
 
 
 def cached_renders(specs, cache, run=None):
@@ -414,7 +457,7 @@ def cached_renders(specs, cache, run=None):
                 renders[s["key"]] = {"file": src["file"], "bounds": b, "sig": src["sig"], "copyOf": s["copyOf"]}
                 continue
             err = "its source %s was not rendered" % s["copyOf"]
-        elif os.path.exists(meta) and os.path.exists(png):
+        elif cache_meta(cache, s["sig"]) is not None:
             renders[s["key"]] = {"file": png, "bounds": read_json(meta)["bounds"], "sig": s["sig"]}
             continue
         else:
@@ -432,6 +475,8 @@ def _prune_cache(ctx):
         if os.path.exists(rp):
             used.update(r["sig"] for r in read_json(rp).values())
     for f in glob.glob(os.path.join(ctx.cache, "*")):
+        if os.path.basename(f).startswith("_"):
+            continue   # the cache's own notes (_scripts.txt)
         if os.path.splitext(os.path.basename(f))[0] not in used:
             os.remove(f)
 
