@@ -130,6 +130,9 @@ class Planner(object):
             r = rules.rename(l)
             if r:
                 renamed.add(r.lower())
+        for v in (rules.get("rename") or {}).values():   # also names for generated part names
+            if isinstance(v, str):
+                renamed.add(v.lower())
         for k, n in (remembered or {}).items():
             m = re.match(r"^(\d+)", k)
             if m and int(m.group(1)) in self.by_id and isinstance(n, str):
@@ -693,7 +696,14 @@ def plan_names(plan):
 
 
 def make_plan(tree, rules, run_id, root_name, remembered=None):
-    """remembered: plan_names() of the last plan, so numbered names stay with their layers."""
+    """remembered: plan_names() of the last plan, so numbered names stay with their layers. Only keys this plan
+    still makes (found by a first pass without memory) keep or reserve a name: a dropped part's name is free."""
+    if remembered:
+        first = Planner(tree, rules)
+        first.doc_name = root_name
+        first.walk(None)
+        live = set(plan_names({"elements": first.elements}))
+        remembered = dict((k, v) for k, v in remembered.items() if k in live)
     p = Planner(tree, rules, remembered)
     p.doc_name = root_name
     p.walk(None)

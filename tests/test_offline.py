@@ -271,6 +271,8 @@ class NamesRulesSheets(unittest.TestCase):
         self.assertEqual(names, {"5": "Icon", "6": "Icon-2", "7": "Icon-3"})
         added = slyce_plan.make_plan({"document": doc, "layers": [layer(9, "Icon", 260)] + first}, rules, "r2", "T", names)
         self.assertEqual(slyce_plan.plan_names(added), {"9": "Icon-4", "5": "Icon", "6": "Icon-2", "7": "Icon-3"})
+        stale = dict(names, **{"5.p0": "Icon-9"})          # a part that no longer exists reserves nothing
+        self.assertEqual(slyce_plan.plan_names(slyce_plan.make_plan({"document": doc, "layers": first}, rules, "r", "T", stale)), names)
         removed = slyce_plan.make_plan({"document": doc, "layers": first[1:]}, rules, "r3", "T", names)
         self.assertEqual(slyce_plan.plan_names(removed), {"6": "Icon-2", "7": "Icon-3"})
 
