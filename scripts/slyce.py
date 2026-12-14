@@ -276,7 +276,8 @@ def cmd_plan(ctx, run):
         cats[s["category"]] = cats.get(s["category"], 0) + 1
     return {"run": os.path.basename(run), "elements": len(plan["elements"]), "planBrief": brief,
             "parts": sum(len(e["parts"]) for e in plan["elements"]), "texts": len(plan["texts"]),
-            "skipped": cats, "hiddenOnSheet": len(hidden_n), "warnings": collapse(plan["warnings"]), "planSheets": sheets,
+            "skipped": cats, "hiddenOnSheet": len(hidden_n), "warnings": collapse(plan["warnings"]),
+            "sheetsIn": ctx.state, "planSheets": [os.path.basename(p) for p in sheets],
             "documentPreview": os.path.join(run, "thumbs", "_document.png")}
 
 
@@ -573,7 +574,7 @@ def cmd_process(ctx, run, clean=False):
     for s in res["sprites"]:
         status[s["status"]] = status.get(s["status"], 0) + 1
     out = {"output": ctx.out, "review": review, "manifest": os.path.join(ctx.out, "manifest.json"),
-           "reviewSheets": review_sheets, "composite": os.path.join(run, "composite.png"), "files": status}
+           "sheetsIn": ctx.state, "reviewSheets": [os.path.basename(p) for p in review_sheets], "composite": os.path.join(run, "composite.png"), "files": status}
     out.update(manifest["summary"])
     v = manifest["verify"]
     out.update({"stale": res["stale"], "removed": res["removed"], "warnings": collapse(res["warnings"]),
