@@ -4,6 +4,7 @@ tree.json is long (every layer with every field; 137 KB for a 34-layer popup), a
 of it on every later step. The brief keeps what planning needs, one line per layer: id, kind, visibility, size,
 smart-object source size and scale (headroom), effects, text, colours, hidden layers inside smart objects, the
 draft plan's elements and parts, copies of one smart object (reuse hints) and what the scripts skip and why.
+Each fact appears once: hidden and empty layers are in the layer list, the skip list only adds their sheet numbers.
 """
 import os
 import re
@@ -38,8 +39,9 @@ def _layer_line(l):
         bits.append("SO source %dx%d placed x%.2f%s%s" % (t.get("sourceWidth", 0), t.get("sourceHeight", 0), s,
                                                          " rot %g" % t["rotation"] if t.get("rotation") else "",
                                                          " flipped" if t.get("flipped") else ""))
-        if (so.get("source") or {}).get("file"):
-            bits.append("file %s" % so["source"]["file"])
+        f = (so.get("source") or {}).get("file")
+        if f and _base(os.path.splitext(f)[0]) != _base(l["name"]):   # not when it only repeats the layer name
+            bits.append("file %s" % f)
     fx = [e.get("type") if isinstance(e, dict) else str(e) for e in l.get("effects") or []]
     fx = [f for f in fx if f]
     if fx:
@@ -59,6 +61,11 @@ def _layer_line(l):
         s = (tx.get("string") or "").replace("\n", " ")
         bits.append('text "%s"' % (s[:40] + ("..." if len(s) > 40 else "")))
     return "id:%d %s [%s]" % (l["id"], l["name"], ", ".join(bits))
+
+
+def _base(name):
+    """A layer name without Photoshop's ` copy 2` and case: copies of one thing compare equal."""
+    return re.sub(r"\s+copy(\s*\d+)?\s*$", "", name.strip(), flags=re.I).lower()
 
 
 def _contents(lines, contents, indent):
@@ -109,13 +116,33 @@ def write(path, tree, plan, psd_name, hidden_sheet=None, psd_path=None):
     for l in layers:
         by_parent.setdefault(l.get("parentId"), []).append(l)
 
+    def leaf_key(l):
+        # Sibling copies that say the same thing (same name but for " copy N", same kind, size, look) share a line.
+        if by_parent.get(l["id"]) or (l.get("smartObject") or {}).get("contents"):
+            return None
+        line = _layer_line(dict(l, id=0, name=_base(l["name"])))
+        return line
+
     def walk(pid, depth):
-        for l in sorted(by_parent.get(pid) or [], key=lambda x: x.get("order", 0)):
+        kids = sorted(by_parent.get(pid) or [], key=lambda x: x.get("order", 0))
+        i = 0
+        while i < len(kids):
+            l = kids[i]
+            key = leaf_key(l)
+            run = [l]
+            while key is not None and i + len(run) < len(kids) and leaf_key(kids[i + len(run)]) == key:
+                run.append(kids[i + len(run)])
+            if len(run) > 1:
+                ids = ",".join(str(x["id"]) for x in run)
+                lines.append("%s- %s" % ("  " * depth, _layer_line(l).replace("id:%d " % l["id"], "id:%s (%d copies) " % (ids, len(run)), 1)))
+                i += len(run)
+                continue
             lines.append("%s- %s" % ("  " * depth, _layer_line(l)))
             so = l.get("smartObject") or {}
             if so.get("contents"):
                 _contents(lines, so["contents"], depth + 1)
             walk(l["id"], depth + 1)
+            i += 1
     walk(None, 0)
 
     placed = {}
@@ -139,50 +166,45 @@ def write(path, tree, plan, psd_name, hidden_sheet=None, psd_path=None):
 
     hidden_sheet = hidden_sheet or {}
     lines += ["", "## Skipped by the scripts", ""]
-    if hidden_sheet:
-        lines += ["Hidden layers are drawn shown on the plan sheet after the elements (sheet # below).", ""]
-    lines += ["| id | path | category | reason | sheet # |", "|---|---|---|---|---|"]
-    for s in plan.get("skipped") or []:
-        if s.get("category") == "text":
-            continue
-        lines.append("| %s | %s | %s | %s | %s |" % (s.get("layerId"), (s.get("path") or s.get("name") or ""),
-                                                    s.get("category"), (s.get("reason") or "").replace("|", "/"),
-                                                    hidden_sheet.get(s.get("layerId"), "")))
+    skipped = [s for s in plan.get("skipped") or [] if s.get("category") != "text"]
+    # Hidden and empty layers are already in the layer list above (HIDDEN, 0x0): only their ids here, and for
+    # hidden ones the plan-sheet number they are drawn at (shown), not their paths again.
+    hidden = [s for s in skipped if s.get("category") == "hidden"]
+    if hidden:
+        lines.append("- hidden (%d; drawn shown on the plan sheet, sheet # after the arrow): %s" % (len(hidden), ", ".join(
+            "id:%s" % s.get("layerId") + (" > #%d" % hidden_sheet[s.get("layerId")] if s.get("layerId") in hidden_sheet else "")
+            for s in hidden)))
+    empty = [s for s in skipped if s.get("category") == "empty"]
+    if empty:
+        lines.append("- empty (%d): %s" % (len(empty), ", ".join("id:%s" % s.get("layerId") for s in empty)))
+    rest = [s for s in skipped if s.get("category") not in ("hidden", "empty")]
+    if rest:
+        lines += ["", "| id | path | category | reason |", "|---|---|---|---|"]
+    for s in rest:
+        lines.append("| %s | %s | %s | %s |" % (s.get("layerId"), (s.get("path") or s.get("name") or ""),
+                                               s.get("category"), (s.get("reason") or "").replace("|", "/")))
     if plan.get("warnings"):
         lines += ["", "## Warnings", ""] + ["- " + w for w in plan["warnings"]]
     gl = find_glossary(psd_path)
     if gl:
         with open(gl, encoding="utf-8") as f:
             lines += ["", "## Glossary (%s): name sprites with these words" % gl, ""] + f.read().strip().splitlines()
-    lines += ["", "## Pre-export checklist (generated from house_rules.md; the rules themselves are there)", ""]
-    lines += checklist()
+    sections = house_sections()
+    if sections:
+        lines += ["", "## Before you hand over", "",
+                  "Settle each house_rules.md section for this PSD (a rule, a note or n/a): " + "; ".join(sections) + "."]
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     return path
 
 
-def checklist(path=HOUSE_RULES):
-    """One line per house-rules section with each rule's lead, to go through before writing slyce_rules.json."""
-    out, section = [], ""
+def house_sections(path=HOUSE_RULES):
+    """The numbered section titles of house_rules.md (`1 Reading a mock PSD`, ...): the planner reads the rules
+    themselves in full; the brief only reminds it to settle every section."""
     if not os.path.exists(path):
-        return out
+        return []
     with open(path, encoding="utf-8") as f:
-        for line in f:
-            m = re.match(r"## (\d+)\. (.+)", line)
-            if m:
-                section = "%s %s" % (m.group(1), m.group(2).strip())
-                continue
-            if not line.startswith("- ") or not section:
-                continue
-            m = re.match(r"- \*\*(.+?)\*\*", line)
-            lead = m.group(1) if m else re.split(r"(?<=[a-z0-9)])[.:;] ", re.sub(r"[*`]", "", line[2:]))[0]
-            lead = lead.strip().rstrip(":. ")
-            lead = lead if len(lead) <= 70 else lead[:67] + "..."
-            if out and out[-1][0] == section:
-                out[-1][1].append(lead)
-            else:
-                out.append((section, [lead]))
-    return ["- [ ] **%s**: %s" % (sec, "; ".join(leads)) for sec, leads in out]
+        return ["%s %s" % m.groups() for m in (re.match(r"## (\d+)\. (.+?)\s*$", line) for line in f) if m]
 
 
 def find_glossary(psd_path):

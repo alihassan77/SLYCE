@@ -12,7 +12,7 @@ The caller gives you the skill folder `<skill>`, the PSD path and the output fol
 
 - `<out>/.slyce/runs/<latest>/thumbs/_document.png`: the whole PSD. **Look at it first.**
 - `<out>/.slyce/plan_sheet-1.png`, `-2.png`, ...: pages of 6 x 6 numbered thumbnails (numbers run on: page 2 starts at 37), every planned element, then every hidden layer or group the plan skips, drawn shown (role `HIDDEN`; the brief gives each one's sheet number). `plan_sheet.json` says which page each number is on. **Look at every page**: judge hidden states from these, not from names.
-- `<out>/.slyce/plan_brief.md`: **read this instead of tree.json and plan.json.** One line per layer (id, kind, HIDDEN, size, smart-object source size and scale, effects, fill, radius, text), the layers inside smart objects (hidden ones always listed), the draft plan with its parts, copies of one smart object, texts, what the scripts skip and why, the game's glossary when there is one (`slyce_glossary.md` near the PSD: name sprites with its words), and a pre-export checklist made from the house rules. Open `tree.json` only for a field the brief does not have, and then only that layer (`grep`), never the whole file.
+- `<out>/.slyce/plan_brief.md`: **read this instead of tree.json and plan.json.** One line per layer (id, kind, HIDDEN, size, smart-object source size and scale, effects, fill, radius, text), the layers inside smart objects (hidden ones always listed), the draft plan with its parts, copies of one smart object, texts, what the scripts skip and why (hidden and empty layers by id only: they are in the layer list), the game's glossary when there is one (`slyce_glossary.md` near the PSD: name sprites with its words). Sibling copies share one line (`id:12,13,14 (3 copies)`). Open `tree.json` only for a field the brief does not have, and then only that layer (`grep`), never the whole file.
 - `<out>/slyce_rules.json`: the rules. Change them with `slyce.py rule` (below), not by opening the file; `python "<skill>/scripts/slyce.py" rule help [key]` explains a key, `rule show --psd "<psd>"` prints what is set.
 - Rules: `<skill>/reference/house_rules.md` (read in full, below). `reference/rules.md` and `SKILL.md` hold the engine's thresholds: open them only for a specific question, never in full.
 
@@ -42,7 +42,7 @@ Write all your rules in **one** call: `python "<skill>/scripts/slyce.py" rule ad
 
 The goal is one cycle: your plan, one export, one review that passes. Be thorough now so the reviewer finds nothing: check every element on the plan sheet, every hidden layer and smart object, names, the background, duplicates across artboards, and Ali's house style before you hand over. Re-plan (at most 3 times) until you would pass it yourself.
 
-Before you hand over, go through the brief's **pre-export checklist** once: each line is a house rule; settle it for this PSD (a rule, a note, or n/a). Don't copy the list into your notes.
+Before you hand over, go through `house_rules.md` once more, **section by section** (the brief's last line lists them): settle every rule for this PSD (a rule, a note, or n/a). Don't copy the rules into your notes.
 
 ## What you return
 
