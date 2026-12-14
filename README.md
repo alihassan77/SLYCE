@@ -67,4 +67,4 @@ Ali's export rules (naming, sizes, families, backgrounds, states) are in [refere
 
 Each manifest element lists `decisions` (why it got its treatment) and `rules` (the `slyce_rules.json` entries that matched it); the review page shows both when you hover a sprite.
 
-See [SKILL.md](SKILL.md) for the workflow, [reference/rules.md](reference/rules.md) for every rule and threshold, and [agents/](agents/) for the planner and reviewer.
+See [SKILL.md](SKILL.md) for the workflow, [reference/decisions.md](reference/decisions.md) for what SLYCE decides, [reference/rules.md](reference/rules.md) for every rule and threshold, [reference/layout.md](reference/layout.md) for the folders, and [agents/](agents/) for the planner and reviewer.
