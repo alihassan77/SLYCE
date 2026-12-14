@@ -45,4 +45,4 @@ Radial and angle gradients are exported (FUZIO rebuilds radial looks from soft c
 
 ## Names
 
-Names are semantic, FUZIO 10.2 `Role-Variant` (`Btn-Play`, `Title-CharmQuest`, `Charm-Bell`, `Bg-Room`): the planner sets them with `rename` rules; without one a name comes from the PSD layer name (`Btn close copy 2` -> `Btn-Close`), unique with `-2`, `-3`, and the plan warns about names that break the rule.
+Names are semantic, FUZIO 10.2 `Role-Variant` (`Btn-Play`, `Title-CharmQuest`, `Charm-Bell`, `Bg-Room`): the planner sets them with `rename` rules; without one a name comes from the PSD layer name (`Btn close copy 2` -> `Btn-Close`), unique with `-2`, `-3`, and the plan warns about names that break the rule. Numbered names stay with their layers between runs (`.slyce/names.json`): adding or removing a same-named layer does not rename the others.

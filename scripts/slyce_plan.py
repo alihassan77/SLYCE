@@ -107,7 +107,7 @@ def _effect_summary(layer):
 
 
 class Planner(object):
-    def __init__(self, tree, rules):
+    def __init__(self, tree, rules, remembered=None):
         self.tree = tree
         self.rules = rules
         self.doc = tree["document"]
@@ -121,6 +121,15 @@ class Planner(object):
         self.texts = []
         self.warnings = []
         self.names = {}
+        # Names of the last plan (key -> name): a layer keeps its numbered name (Icon-3) when another layer of
+        # the same name is added or removed. Only keys whose layer is still in the PSD hold their names.
+        self.remembered = {}
+        self.reserved = {}
+        for k, n in (remembered or {}).items():
+            m = re.match(r"^(\d+)", k)
+            if m and int(m.group(1)) in self.by_id and isinstance(n, str):
+                self.remembered[k] = n
+                self.reserved[n.lower()] = k
         self.artboards = []
         for l in self.layers:
             if l["parentId"] is None and l["kind"] == "group" and l["visible"]:
@@ -137,11 +146,17 @@ class Planner(object):
 
     # ---------- helpers ----------
 
-    def unique(self, name):
+    def unique(self, name, key=None):
         """A sprite name no element, part or state of this PSD has taken yet (names are file names, and
-        Windows/macOS ignore case): `Btn`, `Btn`, `Btn 2` give Btn, Btn-2, Btn-2-2, never two Btn-2."""
+        Windows/macOS ignore case): `Btn`, `Btn`, `Btn 2` give Btn, Btn-2, Btn-2-2, never two Btn-2.
+        key: the element, part or state key; it keeps its name of the last plan when that is still `name` or a
+        numbered `name-N`, and no other key takes a name that another layer still in the PSD had last time."""
+        old = self.remembered.get(key) if key else None
+        if old and old.lower() not in self.names and re.match(r"^%s(-\d+)?$" % re.escape(name.lower()), old.lower()):
+            self.names[old.lower()] = True
+            return old
         out, n = name, 2
-        while out.lower() in self.names:
+        while out.lower() in self.names or self.reserved.get(out.lower(), key) != key:
             out = "%s-%d" % (name, n)
             n += 1
         self.names[out.lower()] = True
@@ -279,7 +294,7 @@ class Planner(object):
         name = self.rules.rename(layer) or clean_name(layer["name"], "Layer%d" % layer["id"])
         if not NAME_RULE.match(name):
             self.warnings.append("name '%s' (%s) does not follow Role-Variant (FUZIO 10.2)" % (name, full_path(layer)))
-        return self.unique(name)
+        return self.unique(name, str(layer["id"]))
 
     # ---------- elements ----------
 
@@ -366,7 +381,7 @@ class Planner(object):
             pname = "%s-%s" % (el["name"], clean_name(p["name"], "Part%d" % (i + 1)))
             generated = pname
             pname = (self.rules.get("rename") or {}).get(pname, pname)   # rename reaches parts by their generated name
-            pname = self.unique(pname)
+            pname = self.unique(pname, "%d.p%d" % (layer["id"], i))
             part = {"key": "%d.p%d" % (layer["id"], i), "name": pname, "partName": p["name"], "bounds": p["bounds"],
                     "renamed": pname != generated}
             if p.get("contentIds"):
@@ -471,7 +486,7 @@ class Planner(object):
             if (spec.get("show") and not show) or (spec.get("hide") and not hide):
                 el["notes"].append("state %s: some layer names were not found inside the smart object" % state)
             el["states"].append({"key": "%s:state:%s" % (el["key"], state), "state": state,
-                                 "name": self.unique(spec.get("name") or "%s-%s" % (el["name"], state)),
+                                 "name": self.unique(spec.get("name") or "%s-%s" % (el["name"], state), "%s:state:%s" % (el["key"], state)),
                                  "soRender": dict(geo, show=show, hide=hide, scale=state_scale(spec))})
 
     def composed_parts(self, layer):
@@ -657,8 +672,21 @@ class Planner(object):
                 el["variant"] = "merged"
 
 
-def make_plan(tree, rules, run_id, root_name):
-    p = Planner(tree, rules)
+def plan_names(plan):
+    """key -> sprite name of every element, part and state: what the next plan keeps (make_plan remembered)."""
+    out = {}
+    for el in plan.get("elements") or []:
+        out[el["key"]] = el["name"]
+        for p in el.get("parts") or []:
+            out[p["key"]] = p["name"]
+        for s in el.get("states") or []:
+            out[s["key"]] = s["name"]
+    return out
+
+
+def make_plan(tree, rules, run_id, root_name, remembered=None):
+    """remembered: plan_names() of the last plan, so numbered names stay with their layers."""
+    p = Planner(tree, rules, remembered)
     p.doc_name = root_name
     p.walk(None)
     return {

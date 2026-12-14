@@ -38,6 +38,7 @@
   .slyce/runs/       last 3 runs: psd_copy, tree.json, thumbs/, composite.png, plan.json, renders.json
   .slyce/cache/      rendered elements by content signature; _results.json keeps slicing and duplicate results for re-runs
   .slyce/log.txt     every progress line of the last command (per element)
+  .slyce/names.json  each layer's sprite name in the last plan (numbered names stay put)
   .slyce/plan_brief.md, plan_sheet-<n>.png + plan_sheet.json      for the planner (6 x 6 per page)
   .slyce/review_sheet-<n>.png + review_sheet.json, review_round<N>.md   for the reviewer
   .slyce/timings.jsonl  seconds per stage, one line per command
