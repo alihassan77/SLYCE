@@ -125,11 +125,17 @@ class Planner(object):
         # the same name is added or removed. Only keys whose layer is still in the PSD hold their names.
         self.remembered = {}
         self.reserved = {}
+        renamed = set()   # names set by rename rules now: they always win over a remembered name
+        for l in self.layers:
+            r = rules.rename(l)
+            if r:
+                renamed.add(r.lower())
         for k, n in (remembered or {}).items():
             m = re.match(r"^(\d+)", k)
             if m and int(m.group(1)) in self.by_id and isinstance(n, str):
                 self.remembered[k] = n
-                self.reserved[n.lower()] = k
+                if n.lower() not in renamed:
+                    self.reserved[n.lower()] = k
         self.artboards = []
         for l in self.layers:
             if l["parentId"] is None and l["kind"] == "group" and l["visible"]:
@@ -291,10 +297,12 @@ class Planner(object):
             self.elements[-1]["overlays"] = [o["name"] for o in overlays]
 
     def element_name(self, layer):
-        name = self.rules.rename(layer) or clean_name(layer["name"], "Layer%d" % layer["id"])
+        explicit = self.rules.rename(layer)
+        name = explicit or clean_name(layer["name"], "Layer%d" % layer["id"])
         if not NAME_RULE.match(name):
             self.warnings.append("name '%s' (%s) does not follow Role-Variant (FUZIO 10.2)" % (name, full_path(layer)))
-        return self.unique(name, str(layer["id"]))
+        # A rename rule's name is taken as written (numbered only if two layers ask for it), never from memory.
+        return self.unique(name, None if explicit else str(layer["id"]))
 
     # ---------- elements ----------
 

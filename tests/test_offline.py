@@ -274,6 +274,15 @@ class NamesRulesSheets(unittest.TestCase):
         removed = slyce_plan.make_plan({"document": doc, "layers": first[1:]}, rules, "r3", "T", names)
         self.assertEqual(slyce_plan.plan_names(removed), {"6": "Icon-2", "7": "Icon-3"})
 
+    def test_rename_rule_beats_a_remembered_name(self):
+        doc = {"width": 400, "height": 400, "mode": "RGB", "resolution": 72, "bitsPerChannel": 8}
+        tree = {"document": doc, "layers": [layer(5, "Chest", 50), layer(6, "Chest", 120)]}
+        old = {"5": "Chest-Reward", "6": "Chest-Reward-2"}   # the last plan had them the other way round
+        with open(slyce_rules.rules_path(self.tmp), "w") as f:
+            json.dump({"rename": {"id:6": "Chest-Reward", "id:5": "Chest-Reward-2"}}, f)
+        names = slyce_plan.plan_names(slyce_plan.make_plan(tree, slyce_rules.load(self.tmp), "r", "T", old))
+        self.assertEqual(names, {"5": "Chest-Reward-2", "6": "Chest-Reward"})
+
     def test_bad_rules_json_names_the_line(self):
         with open(slyce_rules.rules_path(self.tmp), "w") as f:
             f.write('{\n  "ignore": ["a"],\n  "keep": [\n}\n')
