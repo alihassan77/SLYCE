@@ -72,6 +72,7 @@ Patterns: the layer's full path as shown in `manifest.json` / `review.html` (`Gr
 | `reuse` | pattern → sprite name: the element looks the same as that sprite (your visual call), so it reuses it with the best rotation, mirror and scale found instead of exporting its own |
 | `fxNames` | name words that mark glow/light/particle layers |
 | `minSize`, `maxSize` | the square power-of-two sizes allowed (9.8: 32–1024) |
+| `maxShrink` | percent art may shrink to fit the size below instead of being padded up (default 0: never shrink; Ali) |
 | `keepRuns` | runs (PSD copies) kept in `.slyce/runs` |
 
 Rules files written by SLYCE 0.1 (sizes 128..512) are upgraded on load: the old default sizes become 32..1024, sizes set by hand stay.
@@ -133,9 +134,9 @@ After every process step (`manifest.verify`): names follow Role-Variant, are uni
 
 ### Sizing (9.8)
 
-Soft sprites (at least 45 % of their pixels semi-transparent: shadows, glows) round **down** instead (2^floor(log2(side))): they tolerate blur and stay no bigger than their objects. Headroom sprites size from their hi-res contents render (scale in the manifest can exceed 1).
+Soft sprites (at least 45 % of their pixels semi-transparent: shadows, glows) round **down** instead (2^floor(log2(side))): they tolerate blur and stay no bigger than their objects. Headroom sprites size from their hi-res contents render (scale in the manifest can exceed 1): the nearest size, but never below their size in the PSD (a sameSize family uses its biggest slot in the PSD).
 
-`size = 2^round(log2(longest side))`, clamped to `minSize..maxSize` (32–1024). Within ±5 % of the rounding boundary (√2 × 2ⁿ) it rounds up for text and strokes ≤ 2 px. When the size rounds up the art is padded, centred, never upscaled; when it rounds down (or is over the cap) it is downscaled (area average, premultiplied). Sliced sprites round up instead and are never resampled; their borders include the padding. The title is capped at 512 px. Parts use the whole's scale. Backgrounds go into the 2048 square. Over `maxSize` and not sliceable → flagged.
+`size = 2^ceil(log2(longest side))`, clamped to `minSize..maxSize` (32–1024): art is **never shrunk**, it is padded up to the next power of two (Ali, Leaderboard; FUZIO 9.8 rounded to the nearest size, which shrank an 86 px shield into 64). Rule `maxShrink` (percent, default 0) lets art shrink by at most that much to the size below instead. The art is padded, centred, never upscaled; it is downscaled (area average, premultiplied) only when over the cap or as a soft or headroom sprite. Sliced sprites round up instead and are never resampled; their borders include the padding. The title is capped at 512 px. Parts use the whole's scale. Backgrounds go into the 2048 square. Over `maxSize` and not sliceable → flagged.
 
 ### Parts (14.3)
 

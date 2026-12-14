@@ -296,7 +296,7 @@ def rebuild_gradient_box(m, full, fx, fy, mask, mx, my, frame, frx, fry, shape):
 
 # ---------- sizing (FUZIO Sizing; spec 9.8) ----------
 
-def decide_size(max_side, sliced, keep_detail, min_size, max_size, cap, soft=False, stroked=False):
+def decide_size(max_side, sliced, keep_detail, min_size, max_size, cap, soft=False, stroked=False, psd_side=None, max_shrink=0.0):
     if max_side <= 0:
         return {"size": min_size, "scale": 1.0, "reason": "empty"}
     lg = math.log(max_side, 2)
@@ -307,12 +307,17 @@ def decide_size(max_side, sliced, keep_detail, min_size, max_size, cap, soft=Fal
         # Soft shadows and glows tolerate a little more blur: never pushed up to the next size (Ali).
         exp = lower
         reason = "soft (shadow/glow): rounded down, 2^floor(log2(%d))" % max_side
-    elif band and keep_detail:
-        exp = lower + 1
-        reason = "within 5%% of the rounding boundary %d px; rounded up for text or thin strokes" % round(boundary)
+    elif psd_side and psd_side < max_side:
+        # A sharper render than the PSD (headroom): nearest size, but never below its size in the PSD.
+        exp = max(int(round(lg)), int(math.ceil(math.log(psd_side, 2) - 1e-9)))
+        reason = "headroom render %d px (%d px in the PSD): 2^round(log2), never below the PSD size" % (max_side, psd_side)
+    elif 2 ** lower >= max_side * (1.0 - max_shrink):
+        exp = lower
+        reason = "2^floor(log2(%d)): shrinks %.0f%%, within maxShrink %.0f%%" % (max_side, 100 * (1 - 2 ** lower / float(max_side)), 100 * max_shrink)
     else:
-        exp = int(round(lg))
-        reason = "2^round(log2(%d))" % max_side
+        # Never shrink (Ali, Leaderboard): art is padded up to the next power of two and keeps every pixel.
+        exp = int(math.ceil(lg - 1e-9))
+        reason = "rounded up, never shrunk: 2^ceil(log2(%d))" % max_side
     size = max(min_size, min(max_size, 2 ** max(0, exp)))
     if stroked and not sliced and not soft and size < 0.8 * max_side:
         # A stroked shape shrunk below 0.8 loses its stroke width (3 px -> 2.2 px looks soft and no longer

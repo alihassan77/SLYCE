@@ -227,7 +227,9 @@ def _fit_sprite(c, el, sp, img, sliced, placed_w, name, families, min_size, max_
         cap = sp["cap"] or max_size
         vis = [v for v in img.alpha() if v >= 8]
         soft = bool(vis) and sum(1 for v in vis if v < 200) / float(len(vis)) >= 0.45
-        sz = decide_size(max(img.w, img.h), sliced, c["keepDetail"], min_size, max_size, cap, soft, c.get("stroked"))
+        side = max(img.w, img.h)
+        sz = decide_size(side, sliced, c["keepDetail"], min_size, max_size, cap, soft, c.get("stroked"),
+                         psd_side=int(round(side * placed_w / float(img.w))), max_shrink=c.get("maxShrink", 0.0))
         work = img
         if sz["scale"] < 1 and not sliced:
             work = P.resize_area(img, max(1, int(round(img.w * sz["scale"]))), max(1, int(round(img.h * sz["scale"]))))
@@ -391,11 +393,12 @@ def _canvas_targets(cands, keep=4):
 
 def _family_targets(cands, min_size, max_size):
     """sameSize families: family -> (texture size, content side), from the biggest placed member (FUZIO 9.8 sizing)."""
-    biggest = {}
+    biggest, in_psd = {}, {}
     for c in cands:
         fam = c["el"].get("family")
         if not fam or c["dup"]:
             continue
+        in_psd[fam] = max(in_psd.get(fam, 0), c["placed"]["width"], c["placed"]["height"])
         # A member with headroom (it zooms bigger) asks for its headroom size: the family follows it.
         k = float(c["el"].get("headroomScale") or 1.0)
         for sp in c["sprites"]:
@@ -406,9 +409,11 @@ def _family_targets(cands, min_size, max_size):
         fam = c["el"].get("family")
         if fam and c["dup"] and fam in biggest:
             biggest[fam] = max(biggest[fam], c["placed"]["width"], c["placed"]["height"]) if not c["dup"].get("angle") else biggest[fam]
+            in_psd[fam] = max(in_psd[fam], c["placed"]["width"], c["placed"]["height"]) if not c["dup"].get("angle") else in_psd[fam]
     out = {}
     for fam, side in biggest.items():
-        sz = decide_size(side, False, False, min_size, max_size, max_size)
+        # A headroom render (sharper than the PSD) takes the nearest size, never below the biggest slot in the PSD.
+        sz = decide_size(side, False, False, min_size, max_size, max_size, psd_side=in_psd.get(fam))
         out[fam] = (sz["size"], max(1, int(round(side * min(1.0, sz["scale"])))))
     return out
 

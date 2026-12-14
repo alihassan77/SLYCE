@@ -46,6 +46,7 @@ FUZIO's square powers of two, 32-1024; the title at most 512.
 - **Tiny sprites (under 64 px) and animation states go up a size, never down**, and keep their soft glow edges; a glow's edge is never cut. (CQ)
 - **Parts of one object share one scale**, even when that puts a wide tier in 1024. (CQ)
 - **Stroked UI shapes are not shrunk below 0.8** (a 3 px stroke would turn soft and stop matching its look-alikes): they go up a size (`Bar-Node-DailyStreak` 89 px -> 128). (DL)
+- **Never shrink art to fit a size (Leaderboard).** A sprite is padded up to the next power of two instead of being scaled down to the nearest one (an 86 px shield goes into 128, not 64). Soft shadows and glows still round down; a sharper headroom render is never sized below its size in the PSD. Rule `maxShrink` sets an allowed shrink in percent if memory matters more. This covers the two rules above (tiny sprites and stroked shapes going up a size), which now hold for all art.
 - Confirmed sizes: `Title-CharmQuest` 512, `Btn-Close` / `Btn-Info` 128, `Timer-Needle` 32, `Icon-Tick` 128. (CQ, DL)
 
 ## 5. Slicing and boxes

@@ -41,7 +41,7 @@ Radial and angle gradients are exported (FUZIO rebuilds radial looks from soft c
 
 ## Sizing (9.8)
 
-: `size = 2^round(log2(longest side))`, 32–1024 px (`minSize`, `maxSize`); within 5 % of the rounding boundary it rounds up for text and strokes <= 2 px. Art is padded when the size rounds up and downscaled only when it rounds down; sliced sprites are never resampled; the title is at most 512 px; parts keep their whole's scale; soft sprites (shadows, glows) round down; stroked UI shapes are never shrunk below 0.8 (they go up a size); backgrounds are fitted and padded into 2048 x 2048, a gradient-only background is not exported.
+: `size = 2^ceil(log2(longest side))`, 32–1024 px (`minSize`, `maxSize`): art is never shrunk, it is padded up to the next size (Ali; rule `maxShrink` allows a set percentage of shrinking); headroom renders take the nearest size but never below their size in the PSD; sliced sprites are never resampled; the title is at most 512 px; parts keep their whole's scale; soft sprites (shadows, glows) round down; stroked UI shapes are never shrunk below 0.8 (they go up a size); backgrounds are fitted and padded into 2048 x 2048, a gradient-only background is not exported.
 
 ## Names
 
