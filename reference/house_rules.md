@@ -49,7 +49,8 @@ FUZIO's square powers of two, 32-1024; the title at most 512.
 - **Fill bars** are rounded at both ends, even when the PSD masks one end straight to show a half fill (`noRoundEnds` keeps a cut). (CQ, DL)
 - **3-sliced buttons** keep a centre wide enough that the sprite is about square in its texture (Btn-Play 212 x 212 in 256), never a 4 px sliver under a shine. (CQ)
 - **Panels with different corner radii stay separate sprites** (Panel-Main and Panel-Bottom): one sprite scaled with pixels-per-unit would change the stroke width. (DL)
-- **A frame around a gradient** (the Day 7 card) exports only its 9-sliced frame; the inside is rebuilt in Unity from a flat white circle plus a gradient component. (DL)
+- **A frame around a gradient** (the Day 7 card) exports only its 9-sliced frame; the inside is rebuilt in Unity from a flat white circle plus a gradient component. (DL) This is for large panels and popup backgrounds: only when the gradient runs over **256 px or more** along its direction (height for a vertical gradient, width for a horizontal one). A shorter gradient (a 155 px leaderboard cell) is exported as **one sprite with the gradient and every style baked in**, 3-sliced only across the gradient (stretched along the side where colours do not change). (Leaderboard)
+- **Flat cells with complex styles** (stroke, inner shadow, bevel, more than one effect) are exported as sliced sprites, not as a tinted white box. Only a plain flat colour becomes a tinted box. (Leaderboard)
 - **Never export a plain white circle or square**: Unity projects already have them. (DL)
 
 ## 6. Animation pieces, states and rotation

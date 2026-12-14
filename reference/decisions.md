@@ -27,7 +27,7 @@ SLYCE follows the FUZIO spec (sections 8, 9, 10.3, 12.3, 14.3) for every slicing
 |---|---|
 | art, composed, title | whole sprite |
 | background | the background group: one image fitted and padded into 2048 x 2048; a single layer: tinted fill if flat, 9-slice if it slices, else the same 2048 square |
-| box | 1. **tinted fill**: one flat colour in a box, rounded box (equal radii) or ellipse, checked by redrawing it (SSIM >= 0.98, MAE <= 3): no sprite, use the white box / circle tinted (9.10)  2. **9-slice** of the whole element (9.2)  3. **gradient box**: linear gradient at 0/90/180/270 deg, frame 9-sliced: frame sprite + Gradient2 keys, checked by rebuilding it (9.4)  4. **3-slice** along the flat axis (9.3), its centre kept wide enough that the content is about square, and a fill bar cut straight by a mask made round at both ends  5. **header split**: header band whole, body sliced (9.7)  6. whole |
+| box | 1. **tinted fill**: one flat colour in a box, rounded box (equal radii) or ellipse, checked by redrawing it (SSIM >= 0.98, MAE <= 3): no sprite, use the white box / circle tinted (9.10)  2. **9-slice** of the whole element (9.2)  3. **gradient box**: linear gradient at 0/90/180/270 deg running over 256 px or more (shorter: baked into the sprite), frame 9-sliced: frame sprite + Gradient2 keys, checked by rebuilding it (9.4)  4. **3-slice** along the flat axis (9.3), its centre kept wide enough that the content is about square, and a fill bar cut straight by a mask made round at both ends  5. **header split**: header band whole, body sliced (9.7)  6. whole |
 
 Radial and angle gradients are exported (FUZIO rebuilds radial looks from soft circles, 9.5, which needs the kit's soft circle; listed in warnings).
 
