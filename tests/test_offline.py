@@ -194,6 +194,40 @@ class NumpySameAsPure(unittest.TestCase):
 # ---------- what slicing and duplicates find ----------
 
 class Finds(unittest.TestCase):
+    def test_shadow_turns_white_at_full_strength(self):
+        img = P.Img(2, 1, bytearray([86, 154, 236, 100, 0, 0, 0, 0]))
+        w = PR.white_shadow(img, 50)
+        self.assertEqual(list(w.px), [255, 255, 255, 200, 0, 0, 0, 0])
+
+    def test_same_shadow_in_two_colours_is_one_sprite(self):
+        a = P.Img(4, 4, bytearray([255, 255, 255, 120] * 16))
+        b = P.Img(4, 4, bytearray([255, 255, 255, 124] * 16))
+        def cand(name, img):
+            return {"el": {"name": name, "shadowOf": {"color": "#569AEC"}}, "dup": None,
+                    "sprites": [{"img": img, "borders": None}], "treatment": "whole", "review": []}
+        x, y = cand("Icon-League-Shadow", a), cand("Icon-League-Self-Shadow", b)
+        D._shadow_copies([x, y])
+        self.assertIsNone(x["dup"])
+        self.assertEqual(y["dup"]["source"], "Icon-League-Shadow")
+
+    def test_coloured_drop_shadow_is_split_black_is_kept(self):
+        doc = {"width": 400, "height": 400, "mode": "RGB", "resolution": 72, "bitsPerChannel": 8}
+        def fx(col):
+            return [{"type": "dropShadow", "psKey": "dropShadow", "params": {"enabled": True, "color": col,
+                     "opacity": {"value": 80, "unit": "percentUnit"}}}]
+        a, b = layer(5, "Shield", 50), layer(6, "Star", 150)
+        a["effects"], b["effects"] = fx("#569AEC"), fx("#101010")
+        tmp = tempfile.mkdtemp()
+        try:
+            plan = slyce_plan.make_plan({"document": doc, "layers": [a, b]}, slyce_rules.load(tmp), "r", "T")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        names = [e["name"] for e in plan["elements"]]
+        self.assertIn("Shield-Shadow", names)
+        self.assertNotIn("Star-Shadow", names)
+        sh = [e for e in plan["elements"] if e["name"] == "Shield-Shadow"][0]
+        self.assertEqual((sh["variant"], sh["shadowOf"]["color"], sh["shadowOf"]["opacity"]), ("shadow", "#569AEC", 80))
+
     def test_named_copy_becomes_the_source(self):
         img = P.Img(8, 8, bytearray([200, 40, 40, 255] * 64))
         def cand(name, renamed=False, reuse=None, dup=None):
