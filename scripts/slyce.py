@@ -268,8 +268,7 @@ def cmd_plan(ctx, run):
         items.append((slyce_png.read_png(thumb), {"name": l["name"], "role": "HIDDEN (not exported)", "path": l["path"],
                                                   "layerId": l["id"], "hidden": True}))
         hidden_n[l["id"]] = len(items)
-    sheet = os.path.join(ctx.state, "plan_sheet.png")
-    slyce_sheet.make_sheet(items, sheet)
+    sheets = slyce_sheet.make_sheet(items, os.path.join(ctx.state, "plan_sheet.png"))
     import slyce_brief
     brief = slyce_brief.write(os.path.join(ctx.state, "plan_brief.md"), tree, plan, ctx.name, hidden_n, ctx.psd)
     cats = {}
@@ -277,7 +276,7 @@ def cmd_plan(ctx, run):
         cats[s["category"]] = cats.get(s["category"], 0) + 1
     return {"run": os.path.basename(run), "elements": len(plan["elements"]), "planBrief": brief,
             "parts": sum(len(e["parts"]) for e in plan["elements"]), "texts": len(plan["texts"]),
-            "skipped": cats, "hiddenOnSheet": len(hidden_n), "warnings": collapse(plan["warnings"]), "planSheet": sheet,
+            "skipped": cats, "hiddenOnSheet": len(hidden_n), "warnings": collapse(plan["warnings"]), "planSheets": sheets,
             "documentPreview": os.path.join(run, "thumbs", "_document.png")}
 
 
@@ -569,13 +568,12 @@ def cmd_process(ctx, run, clean=False):
         items.append((slyce_png.read_png(f) if os.path.exists(f) else None,
                       {"name": sp["name"], "file": sp["file"], "role": sp["role"], "kind": sp["kind"],
                        "texture": sp["texture"], "scale": sp.get("scale"), "placed": sp["placed"], "path": sp["path"]}))
-    review_sheet = os.path.join(ctx.state, "review_sheet.png")
-    slyce_sheet.make_sheet(items, review_sheet)
+    review_sheets = slyce_sheet.make_sheet(items, os.path.join(ctx.state, "review_sheet.png"))
     status = {}
     for s in res["sprites"]:
         status[s["status"]] = status.get(s["status"], 0) + 1
     out = {"output": ctx.out, "review": review, "manifest": os.path.join(ctx.out, "manifest.json"),
-           "reviewSheet": review_sheet, "composite": os.path.join(run, "composite.png"), "files": status}
+           "reviewSheets": review_sheets, "composite": os.path.join(run, "composite.png"), "files": status}
     out.update(manifest["summary"])
     v = manifest["verify"]
     out.update({"stale": res["stale"], "removed": res["removed"], "warnings": collapse(res["warnings"]),

@@ -3,7 +3,10 @@
 Each cell shows one image on a checkerboard with its number in the top-left corner; the matching JSON lists
 what each number is (name, role, treatment, path). Pure Python (a tiny built-in digit font).
 """
+import glob
 import json
+import os
+import re
 
 import slyce_imaging as I
 import slyce_png as P
@@ -38,30 +41,52 @@ def _label(img, x, y, text, scale=3):
         cx += 4 * scale
 
 
-def make_sheet(items, path, cell=180, cols=6):
-    """items: list of (Img or None, info dict). Writes path (PNG) and path + '.json'; returns the count."""
-    rows = max(1, (len(items) + cols - 1) // cols)
-    sheet = P.Img(cols * cell, rows * cell)
-    for y in range(sheet.h):
-        for x in range(sheet.w):
-            o = (y * sheet.w + x) * 4
-            v = 150 if ((x // 12) + (y // 12)) % 2 else 110
-            sheet.px[o:o + 4] = bytes((v, v, v, 255))
+PAGE = 6   # cells per row and per column: one page is 6 x 6 = 36 images
+
+
+def make_sheet(items, path, cell=128, cols=PAGE, rows=PAGE):
+    """items: list of (Img or None, info dict). path: `<dir>/<name>.png`. Writes numbered pages
+    `<name>-1.png`, `<name>-2.png`, ... (36 images each; numbers run on across pages, so number 37 is the first
+    image of page 2) and one index `<name>.json` listing each number with its page and info.
+    Returns the list of page paths."""
+    base = path[:-4] if path.lower().endswith(".png") else path
+    per = cols * rows
+    pages = []
     index = []
-    for i, (img, info) in enumerate(items):
-        cx, cy = (i % cols) * cell, (i // cols) * cell
-        _rect(sheet, cx, cy, cell, 1, bytes((60, 60, 60, 255)))
-        _rect(sheet, cx, cy, 1, cell, bytes((60, 60, 60, 255)))
-        if img is not None:
-            f = min(1.0, (cell - 8) / float(img.w), (cell - 8) / float(img.h))
-            if f < 1:
-                img = P.resize_area(img, max(1, int(img.w * f)), max(1, int(img.h * f)))
-            I.alpha_over(sheet, img, cx + (cell - img.w) // 2, cy + (cell - img.h) // 2)
-        _label(sheet, cx + 3, cy + 3, str(i + 1))
-        entry = {"n": i + 1}
-        entry.update(info)
-        index.append(entry)
-    P.write_png(path, sheet)
-    with open(path + ".json", "w", encoding="utf-8") as f:
-        json.dump(index, f, indent=2)
-    return len(items)
+    for start in range(0, max(1, len(items)), per):
+        chunk = items[start:start + per]
+        n_rows = max(1, (len(chunk) + cols - 1) // cols)
+        sheet = P.Img(cols * cell, n_rows * cell)
+        for y in range(sheet.h):
+            row = bytearray()
+            for x in range(sheet.w):
+                v = 150 if ((x // 12) + (y // 12)) % 2 else 110
+                row += bytes((v, v, v, 255))
+            o = y * sheet.w * 4
+            sheet.px[o:o + len(row)] = row
+        page = len(pages) + 1
+        for i, (img, info) in enumerate(chunk):
+            cx, cy = (i % cols) * cell, (i // cols) * cell
+            _rect(sheet, cx, cy, cell, 1, bytes((60, 60, 60, 255)))
+            _rect(sheet, cx, cy, 1, cell, bytes((60, 60, 60, 255)))
+            if img is not None:
+                f = min(1.0, (cell - 8) / float(img.w), (cell - 8) / float(img.h))
+                if f < 1:
+                    img = P.resize_area(img, max(1, int(img.w * f)), max(1, int(img.h * f)))
+                I.alpha_over(sheet, img, cx + (cell - img.w) // 2, cy + (cell - img.h) // 2)
+            _label(sheet, cx + 3, cy + 3, str(start + i + 1), scale=2)
+            entry = {"n": start + i + 1, "page": page}
+            entry.update(info)
+            index.append(entry)
+        pages.append("%s-%d.png" % (base, page))
+        P.write_png(pages[-1], sheet)
+    with open(base + ".json", "w", encoding="utf-8") as f:
+        json.dump({"pages": [os.path.basename(p) for p in pages], "perPage": per, "items": index}, f, indent=1)
+    # Leftovers of earlier runs: the one-image sheet of older versions and pages beyond this run's count.
+    keep = set(os.path.normcase(os.path.abspath(p)) for p in pages)
+    for old in glob.glob(glob.escape(base) + "-*.png") + [base + ".png", base + ".png.json"]:
+        if os.path.normcase(os.path.abspath(old)) in keep or not os.path.exists(old):
+            continue
+        if re.match(r"^(-\d+\.png|\.png|\.png\.json)$", os.path.basename(old)[len(os.path.basename(base)):]):
+            os.remove(old)
+    return pages

@@ -91,7 +91,7 @@ def write(path, tree, plan, psd_name, hidden_sheet=None, psd_path=None):
                  ", artboards: " + ", ".join(a["name"] for a in plan.get("artboards") or []) if plan.get("artboards") else ""),
              "Inside smart objects, `#n` is the layer's id in the smart object's own document (for `states`, `parts`), "
              "not an `id:` pattern of this PSD.",
-             "", "## Draft plan (numbers match plan_sheet.png)", "",
+             "", "## Draft plan (numbers match the plan_sheet pages; 36 per page)", "",
              "| # | id | name | role | kind | placed | notes |", "|---|---|---|---|---|---|---|"]
     for i, el in enumerate(plan.get("elements") or [], 1):
         notes = list(el.get("notes") or [])
