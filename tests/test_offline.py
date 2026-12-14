@@ -375,5 +375,38 @@ class NamesRulesSheets(unittest.TestCase):
         self.assertIn("Booster-Shuffle", out[0])
 
 
+
+class Checks(unittest.TestCase):
+    """slyce_verify on a deliberately broken export: each broken rule is reported."""
+
+    def test_broken_export_is_caught(self):
+        import slyce_verify
+        tmp = tempfile.mkdtemp()
+        try:
+            os.makedirs(os.path.join(tmp, "Sprites"))
+            def png(name, size, colour=(200, 40, 40, 255)):
+                P.write_png(os.path.join(tmp, "Sprites", name + ".png"), P.Img(size, size, bytearray(colour * size * size)))
+                return "Sprites/%s.png" % name
+            base = {"purpose": "main", "kind": "whole", "role": "art", "scale": 1.0, "notes": [], "sizing": ""}
+            sprites = [
+                dict(base, name="Layer-3", file=png("Layer-3", 64), layerId=1, texture={"width": 64, "height": 64}, digest="a"),
+                dict(base, name="Icon-Gone", file="Sprites/Icon-Gone.png", layerId=2, texture={"width": 64, "height": 64}),
+                dict(base, name="Icon-Twin", file=png("Icon-Twin", 64), layerId=3, texture={"width": 64, "height": 64}, digest="a"),
+                dict(base, name="Icon-Cut", file=png("Icon-Cut", 64), layerId=4, texture={"width": 64, "height": 64},
+                     borders={"left": 8, "right": 8, "top": 8, "bottom": 8}, digest="b"),
+                dict(base, name="Icon-Small", file=png("Icon-Small", 64), layerId=5, texture={"width": 64, "height": 64},
+                     scale=0.74, sizing="2^round(log2(86)); downscaled to fit", digest="c"),
+                dict(base, name="Box-Flat", role="box", file=png("Box-Flat", 32), layerId=6, texture={"width": 32, "height": 32}, digest="d"),
+            ]
+            res = slyce_verify.verify(tmp, {"sprites": sprites, "elements": [], "duplicates": []})
+            text = "\n".join(res["issues"])
+            self.assertFalse(res["pass"])
+            for want in ("raw Photoshop name", "Icon-Gone.png is missing", "same pixels as Layer-3", "is sliced",
+                         "never shrunk"):
+                self.assertIn(want, text)
+            self.assertTrue(any("Box-Flat" in l and "flat colour" in l for l in res["look"]))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
