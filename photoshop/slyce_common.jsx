@@ -210,10 +210,34 @@ function sl_resizeImage(width, height) {
     executeAction(sl_c("ImgS"), desc, DialogModes.NO);
 }
 
+// True when the layer has "Lock All" on: Photoshop then refuses "Edit Contents" on a smart object.
+function sl_isLockedAll(layerId) {
+    var ref = new ActionReference();
+    ref.putIdentifier(sl_c("Lyr "), layerId);
+    var d = executeActionGet(ref);
+    if (!d.hasKey(sl_s("layerLocking"))) return false;
+    var lk = d.getObjectValue(sl_s("layerLocking"));
+    return lk.hasKey(sl_s("protectAll")) && lk.getBoolean(sl_s("protectAll"));
+}
+
+// Takes every lock off the selected layer. Only ever used on SLYCE's own PSD copy, which is never saved.
+function sl_unlockSelected() {
+    var ref = new ActionReference();
+    ref.putEnumerated(sl_c("Lyr "), sl_c("Ordn"), sl_c("Trgt"));
+    var desc = new ActionDescriptor();
+    desc.putReference(sl_c("null"), ref);
+    var lk = new ActionDescriptor();
+    lk.putBoolean(sl_s("protectNone"), true);
+    desc.putObject(sl_s("layerLocking"), sl_s("layerLocking"), lk);
+    executeAction(sl_s("applyLocking"), desc, DialogModes.NO);
+}
+
 // Opens a smart object's contents as their own (temporary) document, which becomes active
 // The caller closes it with DONOTSAVECHANGES, so the smart object and the PSD copy are never changed.
+// A smart object with "Lock All" is unlocked first (in the run's copy only: locks do not change pixels).
 function sl_openSmartObjectContents(layerId) {
     sl_selectLayerById(layerId);
+    if (sl_isLockedAll(layerId)) sl_unlockSelected();
     executeAction(sl_s("placedLayerEditContents"), new ActionDescriptor(), DialogModes.NO);
     return app.activeDocument;
 }
