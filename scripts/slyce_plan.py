@@ -138,9 +138,14 @@ class Planner(object):
     # ---------- helpers ----------
 
     def unique(self, name):
-        n = self.names.get(name.lower(), 0) + 1
-        self.names[name.lower()] = n
-        return name if n == 1 else "%s-%d" % (name, n)
+        """A sprite name no element, part or state of this PSD has taken yet (names are file names, and
+        Windows/macOS ignore case): `Btn`, `Btn`, `Btn 2` give Btn, Btn-2, Btn-2-2, never two Btn-2."""
+        out, n = name, 2
+        while out.lower() in self.names:
+            out = "%s-%d" % (name, n)
+            n += 1
+        self.names[out.lower()] = True
+        return out
 
     def skip(self, layer, category, reason, info=None):
         item = {"layerId": layer["id"], "name": layer["name"], "path": full_path(layer), "kind": layer["kind"],
@@ -354,7 +359,6 @@ class Planner(object):
                                  "centre": [(c4[0] + c4[2] + c4[4] + c4[6]) / 4.0, (c4[1] + c4[3] + c4[5] + c4[7]) / 4.0],
                                  "rotation": t.get("rotation"), "flipped": t.get("flipped"),
                                  "unrotatedWidth": t.get("unrotatedWidth"), "unrotatedHeight": t.get("unrotatedHeight")}
-        used = set()
         for i, p in enumerate(parts or []):
             if not self.rules.matches("keep", {"id": p.get("id", 0), "name": p["name"], "path": full_path(layer)}) and                     has_fx_name({"name": p["name"]}, self.rules):
                 el["notes"].append("part %s left out (glow/light by name; it stays in the whole image)" % p["name"])
@@ -362,11 +366,7 @@ class Planner(object):
             pname = "%s-%s" % (el["name"], clean_name(p["name"], "Part%d" % (i + 1)))
             generated = pname
             pname = (self.rules.get("rename") or {}).get(pname, pname)   # rename reaches parts by their generated name
-            base, n = pname, 2
-            while pname.lower() in used:
-                pname = "%s-%d" % (base, n)
-                n += 1
-            used.add(pname.lower())
+            pname = self.unique(pname)
             part = {"key": "%d.p%d" % (layer["id"], i), "name": pname, "partName": p["name"], "bounds": p["bounds"],
                     "renamed": pname != generated}
             if p.get("contentIds"):
@@ -377,6 +377,8 @@ class Planner(object):
             el["parts"].append(part)
         b = el["bounds"] or {"width": 0, "height": 0}
         if len(el["parts"]) < 2 or max(b["width"], b["height"]) < 64:
+            for part in el["parts"]:
+                self.names.pop(part["name"].lower(), None)   # never exported: the name is free again
             el["parts"] = []
         self.elements.append(el)
         return el
@@ -469,7 +471,7 @@ class Planner(object):
             if (spec.get("show") and not show) or (spec.get("hide") and not hide):
                 el["notes"].append("state %s: some layer names were not found inside the smart object" % state)
             el["states"].append({"key": "%s:state:%s" % (el["key"], state), "state": state,
-                                 "name": spec.get("name") or "%s-%s" % (el["name"], state),
+                                 "name": self.unique(spec.get("name") or "%s-%s" % (el["name"], state)),
                                  "soRender": dict(geo, show=show, hide=hide, scale=state_scale(spec))})
 
     def composed_parts(self, layer):

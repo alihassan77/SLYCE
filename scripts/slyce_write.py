@@ -15,6 +15,30 @@ from slyce_rules import safe_path
 from slyce_shapes import PART_MIN_SSIM, decide_size  # noqa: F401
 
 
+def _suffix_names(cands, warnings):
+    """Names of the extra sprites an element splits into (`Popup-Header`, `Popup-Body`, `Box-Frame`), made unique
+    against every element, part and state name, so no sprite file overwrites another: c["spriteNames"]."""
+    from slyce_dupes import sprite_names
+    taken = set(n.lower() for c in cands for n in sprite_names(c["el"]))
+    for c in cands:
+        if c["dup"]:
+            continue
+        for sp in c["sprites"]:
+            if not sp["suffix"] or sp["suffix"] in c.get("spriteNames", {}):
+                continue
+            base = c["el"]["name"] + sp["suffix"]
+            name, n = base, 2
+            while name.lower() in taken:
+                name = "%s-%d" % (base, n)
+                n += 1
+            taken.add(name.lower())
+            c.setdefault("spriteNames", {})[sp["suffix"]] = name
+            if name != base:
+                warnings.append("%s is also another sprite's name: this one is exported as %s" % (base, name))
+                if sp["suffix"] == "-Frame" and (c.get("gradient") or {}).get("frame") == base:
+                    c["gradient"]["frame"] = name
+
+
 def _write(cands, result, out_dir, prev, min_size, max_size, load, log, artboards=None, artboard_folders=True):
     used = sorted(set(c["el"].get("artboard") for c in cands if not c["dup"] and c["sprites"]), key=lambda v: (v is None, v))
     multi = len([a for a in used if a is not None]) > 1 and bool(artboard_folders)
@@ -37,6 +61,7 @@ def _write(cands, result, out_dir, prev, min_size, max_size, load, log, artboard
     by_name = dict((c["el"]["name"], c) for c in cands)
     families = _family_targets(cands, min_size, max_size)
     canvas_fams = _canvas_targets(cands)
+    _suffix_names(cands, result["warnings"])
     # Sources first, so a copy can use its source's upright rect.
     cands = sorted(cands, key=lambda c: 1 if c["dup"] else 0)
     for c in cands:
@@ -51,7 +76,9 @@ def _write(cands, result, out_dir, prev, min_size, max_size, load, log, artboard
                                       "bounds": el.get("bounds")})
         if c.get("gradient"):
             if c["dup"] and c["gradient"].get("frame"):
-                c["gradient"]["frame"] = c["dup"]["source"] + "-Frame"   # merged gradient boxes share the source's frame
+                # merged gradient boxes share the source's frame
+                src = by_name.get(c["dup"]["source"])
+                c["gradient"]["frame"] = (src or {}).get("spriteNames", {}).get("-Frame") or c["dup"]["source"] + "-Frame"
                 c["gradient"]["duplicateOf"] = c["dup"]["source"]
             result["gradients"].append(c["gradient"])
             if c["gradient"].get("source") == "background gradient":
@@ -85,7 +112,7 @@ def _write(cands, result, out_dir, prev, min_size, max_size, load, log, artboard
             continue
         whole_scale = 1.0
         for sp in c["sprites"]:
-            name = el["name"] + sp["suffix"]
+            name = c.get("spriteNames", {}).get(sp["suffix"]) or el["name"] + sp["suffix"]
             img, sliced = sp["img"], sp["borders"] is not None
             placed_w = float(img.w)
             if id(sp) in canvas_fams:
