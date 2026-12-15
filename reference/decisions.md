@@ -13,6 +13,7 @@ SLYCE follows the FUZIO spec (sections 8, 9, 10.3, 12.3, 14.3) for every slicing
 | Name word glow/shine/light/ray/sparkle/particle/flare/bloom/fx/..., blend mode Screen/Add/Lighten/Color Dodge, or soft translucent pixels (glows, bokeh, feathered shadows) | `fx` |
 | Layer under opaque layers above, or off its artboard (8.2) | `covered` |
 | Full-screen image under a translucent full-screen dim box | `mockup` |
+| One raster layer (or a smart object holding one) that is a whole UI section flattened: a box/bar/panel holding 3+ objects side by side, or objects plus baked text, or 3+ similar solid objects apart. Decided from its thumbnail, never size or name; one object of any size, lettering, a painting, soft dots and anything unclear are exported (`slyce_snapshot.py`; `keep` overrides) | `snapshot` |
 | Large image (half the artboard or more) below the artboard's background: references and alternative backgrounds | `behind` |
 | Inside the background group: overlays added on the painting (shine, sparkles, twinkle, particles, flares, light blend modes, rule `animate`) are pulled out of the baked background and handled on their own; rule `bake` keeps one in | pulled out |
 | Clipped, adjustment and non-Normal blend layers | rendered merged with the layer below (8.1) |

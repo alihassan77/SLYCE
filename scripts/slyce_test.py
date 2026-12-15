@@ -23,6 +23,7 @@ import time
 
 import slyce
 import slyce_plan
+import slyce_snapshot
 import slyce_rules
 
 SKILL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -96,7 +97,7 @@ def run_case(psd, save=False, approve=False):
         trun = os.path.join(tctx.runs, os.path.basename(run))
         os.makedirs(trun)
         tree = slyce.read_json(os.path.join(run, "tree.json"))
-        plan = slyce_plan.make_plan(tree, tctx.rules, os.path.basename(run), ctx.name)
+        plan = slyce_plan.make_plan(tree, tctx.rules, os.path.basename(run), ctx.name, None, slyce_snapshot.find(tree, run))
         slyce.write_json(os.path.join(trun, "plan.json"), plan)
         renders, errors = slyce.cached_renders(slyce.render_specs(plan, tree, run), ctx.cache)
         missing = [e.split(": ", 1)[0] for e in errors]

@@ -108,8 +108,9 @@ def _effect_summary(layer):
 
 
 class Planner(object):
-    def __init__(self, tree, rules, remembered=None):
+    def __init__(self, tree, rules, remembered=None, snapshots=None):
         self.tree = tree
+        self.snapshots = snapshots or {}   # layerId -> why: whole UI sections flattened into one raster (slyce_snapshot)
         self.rules = rules
         self.doc = tree["document"]
         self.layers = tree["layers"]
@@ -572,6 +573,10 @@ class Planner(object):
                 self.skip(layer, "rule", "ignored by slyce_rules.json")
                 continue
             keep = rules.matches("keep", layer)
+            if layer["id"] in self.snapshots and not keep:
+                self.skip(layer, "snapshot", "snapshot: %s flattened into one layer (in-game reference; rule keep exports it)"
+                          % self.snapshots[layer["id"]])
+                continue
             if layer["kind"] == "group":
                 self.group(layer, pending)
                 pending = []
@@ -738,16 +743,16 @@ def plan_names(plan):
     return out
 
 
-def make_plan(tree, rules, run_id, root_name, remembered=None):
+def make_plan(tree, rules, run_id, root_name, remembered=None, snapshots=None):
     """remembered: plan_names() of the last plan, so numbered names stay with their layers. Only keys this plan
     still makes (found by a first pass without memory) keep or reserve a name: a dropped part's name is free."""
     if remembered:
-        first = Planner(tree, rules)
+        first = Planner(tree, rules, None, snapshots)
         first.doc_name = root_name
         first.walk(None)
         live = set(plan_names({"elements": first.elements}))
         remembered = dict((k, v) for k, v in remembered.items() if k in live)
-    p = Planner(tree, rules, remembered)
+    p = Planner(tree, rules, remembered, snapshots)
     p.doc_name = root_name
     p.walk(None)
     return {
