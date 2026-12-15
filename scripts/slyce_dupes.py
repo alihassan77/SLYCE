@@ -351,6 +351,8 @@ def _whole_copies(cands):
                 if s["_mass"] < c["_mass"] * 0.98:
                     continue
             m = match_duplicate(s["sprites"][0]["img"], c["sprites"][0]["img"], DUP_REVIEW, s["_moments"], c["_moments"])
+            if m and m["similarity"] < DUP_AUTO and _unscaled(m) and _named_apart(s["el"], c["el"]):
+                continue   # same size, yet not the same, and named as two things (a middle tab, a rounded last tab)
             if m:
                 found = (s, m)
                 break
@@ -361,6 +363,17 @@ def _whole_copies(cands):
         m["source"] = s["el"]["name"]
         m["review"] = m["similarity"] < DUP_AUTO
         c["dup"] = m
+
+
+def _unscaled(m):
+    """True when the copy is drawn at the source's size and angle: resampling can't explain a difference then."""
+    return m.get("scale", 1.0) > 0.99 and abs((m.get("angle", 0) + 180) % 360 - 180) <= 0.5
+
+
+def _named_apart(a, b):
+    """True when rename rules give both elements names that differ by more than an instance number."""
+    base = lambda el: re.sub(r"-\d+$", "", el["name"]).lower()
+    return bool(a.get("renamed") and b.get("renamed")) and base(a) != base(b)
 
 
 def _gradient_box_copies(cands):

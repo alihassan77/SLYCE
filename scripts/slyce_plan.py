@@ -334,7 +334,8 @@ class Planner(object):
             "hide": hide or [],
             "bounds": layer.get("boundsWithEffects"),
             "keep": rules.matches("keep", layer),
-            "noSlice": rules.matches("noSlice", layer) or (rules.matches("whole", layer) and role != "box") or role in ("composed", "text", "title"),
+            # An `art` rule is a person's or the planner's word: never sliced, even when the pixels would slice losslessly.
+            "noSlice": rules.matches("noSlice", layer) or (role == "art" and rules.matches("art", layer)) or (rules.matches("whole", layer) and role != "box") or role in ("composed", "text", "title"),
             "background": rules.matches("background", layer),
             "parts": [],
             "notes": notes or [],

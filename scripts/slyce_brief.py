@@ -21,7 +21,23 @@ def _wh(b):
     return "%dx%d" % (b.get("width", 0), b.get("height", 0)) if b else "?"
 
 
-def _layer_line(l):
+def _at(l):
+    b = l.get("bounds") or {}
+    return " at %d,%d" % (b.get("x", 0), b.get("y", 0)) if l.get("visible", True) and b.get("width") and b.get("height") else ""
+
+
+def _fx(e):
+    """An effect's type; a coloured drop shadow with its colour (the house rule treats it apart from a black one)."""
+    if not isinstance(e, dict):
+        return str(e)
+    p = e.get("params") or {}
+    c = p.get("color")
+    if e.get("type") == "dropShadow" and isinstance(c, str) and c.upper() not in ("#000000", "#000"):
+        return "dropShadow %s" % c
+    return e.get("type")
+
+
+def _layer_line(l, at=True):
     bits = [l["kind"]]
     if not l.get("visible", True):
         bits.append("HIDDEN")
@@ -31,7 +47,11 @@ def _layer_line(l):
         bits.append("clipped")
     if l.get("blendMode") not in (None, "normal", "passThrough"):
         bits.append(l["blendMode"])
-    bits.append(_wh(l.get("bounds")))
+    if l.get("hasMask"):
+        bits.append("masked")
+    if l.get("fillOpacity", 100) not in (None, 100):
+        bits.append("fill opacity %d" % l["fillOpacity"])
+    bits.append(_wh(l.get("bounds")) + (_at(l) if at else ""))
     so = l.get("smartObject") or {}
     t = so.get("transform") or {}
     if t:
@@ -42,7 +62,7 @@ def _layer_line(l):
         f = (so.get("source") or {}).get("file")
         if f and _base(os.path.splitext(f)[0]) != _base(l["name"]):   # not when it only repeats the layer name
             bits.append("file %s" % f)
-    fx = [e.get("type") if isinstance(e, dict) else str(e) for e in l.get("effects") or []]
+    fx = [_fx(e) for e in l.get("effects") or []]
     fx = [f for f in fx if f]
     if fx:
         bits.append("fx " + ",".join(fx))
@@ -127,7 +147,7 @@ def write(path, tree, plan, psd_name, hidden_sheet=None, psd_path=None):
         # Sibling copies that say the same thing (same name but for " copy N", same kind, size, look) share a line.
         if by_parent.get(l["id"]) or (l.get("smartObject") or {}).get("contents"):
             return None
-        line = _layer_line(dict(l, id=0, name=_base(l["name"])))
+        line = _layer_line(dict(l, id=0, name=_base(l["name"])), at=False)
         return line
 
     def walk(pid, depth):
@@ -141,7 +161,8 @@ def write(path, tree, plan, psd_name, hidden_sheet=None, psd_path=None):
                 run.append(kids[i + len(run)])
             if len(run) > 1:
                 ids = ",".join(str(x["id"]) for x in run)
-                lines.append("%s- %s" % ("  " * depth, _layer_line(l).replace("id:%d " % l["id"], "id:%s (%d copies) " % (ids, len(run)), 1)))
+                lines.append("%s- %s" % ("  " * depth, _layer_line(l, at=False).replace("id:%d " % l["id"], "id:%s (%d copies%s) " % (
+                    ids, len(run), "," + ";".join(_at(x) for x in run) if _at(l) else ""), 1)))
                 i += len(run)
                 continue
             lines.append("%s- %s" % ("  " * depth, _layer_line(l)))

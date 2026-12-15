@@ -443,5 +443,40 @@ class Snapshots(unittest.TestCase):
             self.rect(row, 10 + 50 * k, 15, 40 + 50 * k, 45, (240, 180, 30, 255))
         self.assertEqual(S.classify(row)[0], "snapshot")
 
+
+class TestNamedLookAlikes(unittest.TestCase):
+    """A middle tab and a rounded last tab look 96% alike, but the plan names them as two things (Cone Craze)."""
+
+    def test_named_apart(self):
+        import slyce_dupes as D
+        el = lambda n, r=True: {"name": n, "renamed": r}
+        self.assertTrue(D._named_apart(el("Btn-Tab-Middle"), el("Btn-Tab-Last")))
+        self.assertFalse(D._named_apart(el("Light-1"), el("Light-2")))          # instance numbers: one thing
+        self.assertFalse(D._named_apart(el("Btn-Tab-Middle"), el("Shape-4", False)))
+
+    def test_only_unscaled_matches(self):
+        import slyce_dupes as D
+        self.assertTrue(D._unscaled({"scale": 1.0, "angle": 359.8}))
+        self.assertFalse(D._unscaled({"scale": 0.93, "angle": 0}))              # a smaller tick is still that tick
+        self.assertFalse(D._unscaled({"scale": 1.0, "angle": 30}))
+
+
+class TestReviewBrief(unittest.TestCase):
+    def test_brief_names_every_sprite_and_skip(self):
+        import tempfile
+        import slyce_review_brief as B
+        box = {"x": 1, "y": 2, "width": 30, "height": 40}
+        m = {"verify": {"pass": True, "look": ["check me"]}, "warnings": [], "elements": [],
+             "sprites": [{"name": "Btn-Play", "layerId": 7, "role": "box", "kind": "sliced3", "placed": box, "texture": {"width": 64}, "scale": 1.0}],
+             "duplicates": [{"layerId": 8, "source": "Btn-Play", "match": "exact", "similarity": None, "placed": box}],
+             "texts": [{"string": "a|b"}],
+             "skipped": [{"category": "rule", "name": "Ref", "layerId": 9}, {"category": "fx", "name": "Glow", "layerId": 10, "reason": "soft"}]}
+        path = os.path.join(tempfile.mkdtemp(), "b.md")
+        with open(B.write(path, m, ["s-1.png"], None), encoding="utf-8") as f:
+            text = f.read()
+        for want in ("| 1 | Btn-Play | 7 | box | sliced3 | 30x40 at 1,2 | 64 |", "id:8", "check me", '"a/b"', "ignored by a rule (1): Ref id:9", "fx: Glow id:10"):
+            self.assertIn(want, text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

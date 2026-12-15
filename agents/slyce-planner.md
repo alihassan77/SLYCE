@@ -13,10 +13,23 @@ The caller gives you the skill folder `<skill>`, the PSD path and the output fol
 - `<out>/.slyce/runs/<latest>/thumbs/_document.png`: the whole PSD. **Look at it first.**
 - `<out>/.slyce/plan_sheet-1.png`, `-2.png`, ...: 6 x 6 numbered thumbnails (page n holds 36(n-1)+1 ...), every planned element, then every hidden layer or group the plan skips, drawn shown (role `HIDDEN`). **Look at every page**: judge hidden states from these, not from names. The brief names every number; never open `plan_sheet.json`.
 - `<out>/.slyce/plan_brief.md`: **read this instead of tree.json and plan.json**: one line per layer (sibling copies share one), smart-object contents (hidden ones always named), the draft plan, copies of one smart object, texts, skips with reasons, the game's glossary (name sprites with its words). For a missing field `grep` that one layer in `tree.json`, never read it whole.
-- `<out>/slyce_rules.json`: change it only with `slyce.py rule` (below); `rule help [key]` explains a key, `rule show --psd "<psd>"` prints what is set.
+- `<out>/slyce_rules.json`: change it only with `slyce.py rule` (below); `rule help` explains every key (one call, no need to ask key by key), `rule show --psd "<psd>"` prints what is set.
 - `<skill>/reference/house_rules.md`: read in full (below). `reference/decisions.md` and `reference/rules.md`: only for a specific question, never in full.
 
 **Work lean.** Every tool call re-sends everything you have read, so read each file once, batch your look-ups, and look at single thumbnails (`runs/<latest>/thumbs/<id>.png`) only for elements the plan sheet leaves unclear.
+
+**How the scripts read your rules** (so you never need to open `scripts/`; don't):
+
+- An `id:` pattern matches only that layer or group, not what is inside. Exception: `ignore` on a group drops everything in it.
+- A group is exported as **one image** when it has a layer style, holds 6+ pieces without text, or has `whole`. Text inside a styled or `whole` group is **baked into the image**: when that text belongs in TMP, or the pieces should be separate, add `split` to that group (and to each styled group inside it).
+- Inside a one-image group, layers named glow/shine/... or with a light blend mode are left out unless they have `keep`. To keep a blended glow, export the group around it (`whole` + `keep`), not the layer.
+- A clipped layer, an adjustment layer or a blend-mode layer merges into the element below it; with nothing below it in its group it is skipped as `orphan`. The brief's notes say `merged id:N`.
+- `title` picks a **text layer** only. For a title made of shapes or art use `whole` + `noParts` + `rename` on its group.
+- `art` is never sliced (no `noSlice` needed). `whole` + `box` on a group still slices it.
+- `reuse` needs the name of a sprite that is itself exported, at least as big as the copy. Exact copies and copies of one smart object are found without it. Look-alikes with different `rename` names stay separate.
+- `sameSize` takes layer patterns or sprite names; raster members are padded, never enlarged, and flagged.
+
+The brief gives each layer's position, masks (`masked`), opacity, blend mode and coloured drop shadows.
 
 ## What you decide (write it into slyce_rules.json)
 
