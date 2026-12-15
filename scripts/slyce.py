@@ -612,11 +612,15 @@ def cmd_process(ctx, run, clean=False):
                       {"name": sp["name"], "file": sp["file"], "role": sp["role"], "kind": sp["kind"],
                        "texture": sp["texture"], "scale": sp.get("scale"), "placed": sp["placed"], "path": sp["path"]}))
     review_sheets = slyce_sheet.make_sheet(items, os.path.join(ctx.state, "review_sheet.png"))
+    import slyce_review_brief
+    comp_full = os.path.join(run, "composite.png")
+    brief = slyce_review_brief.write(os.path.join(ctx.state, "review_brief.md"), manifest, [fwd(p) for p in review_sheets],
+                                     fwd(comp_full) if os.path.exists(comp_full) else None)
     status = {}
     for s in res["sprites"]:
         status[s["status"]] = status.get(s["status"], 0) + 1
     out = {"output": ctx.out, "review": review, "manifest": os.path.join(ctx.out, "manifest.json"),
-           "sheetsIn": ctx.state, "reviewSheets": [os.path.basename(p) for p in review_sheets], "composite": os.path.join(run, "composite.png"), "files": status}
+           "reviewBrief": brief, "sheetsIn": ctx.state, "reviewSheets": [os.path.basename(p) for p in review_sheets], "composite": os.path.join(run, "composite.png"), "files": status}
     out.update(manifest["summary"])
     v = manifest["verify"]
     out.update({"stale": res["stale"], "removed": res["removed"], "warnings": collapse(res["warnings"]),

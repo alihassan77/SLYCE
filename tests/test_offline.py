@@ -461,5 +461,22 @@ class TestNamedLookAlikes(unittest.TestCase):
         self.assertFalse(D._unscaled({"scale": 1.0, "angle": 30}))
 
 
+class TestReviewBrief(unittest.TestCase):
+    def test_brief_names_every_sprite_and_skip(self):
+        import tempfile
+        import slyce_review_brief as B
+        box = {"x": 1, "y": 2, "width": 30, "height": 40}
+        m = {"verify": {"pass": True, "look": ["check me"]}, "warnings": [], "elements": [],
+             "sprites": [{"name": "Btn-Play", "layerId": 7, "role": "box", "kind": "sliced3", "placed": box, "texture": {"width": 64}, "scale": 1.0}],
+             "duplicates": [{"layerId": 8, "source": "Btn-Play", "match": "exact", "similarity": None, "placed": box}],
+             "texts": [{"string": "a|b"}],
+             "skipped": [{"category": "rule", "name": "Ref", "layerId": 9}, {"category": "fx", "name": "Glow", "layerId": 10, "reason": "soft"}]}
+        path = os.path.join(tempfile.mkdtemp(), "b.md")
+        with open(B.write(path, m, ["s-1.png"], None), encoding="utf-8") as f:
+            text = f.read()
+        for want in ("| 1 | Btn-Play | 7 | box | sliced3 | 30x40 at 1,2 | 64 |", "id:8", "check me", '"a/b"', "ignored by a rule (1): Ref id:9", "fx: Glow id:10"):
+            self.assertIn(want, text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

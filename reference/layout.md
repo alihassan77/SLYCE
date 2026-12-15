@@ -18,6 +18,7 @@
                           slyce_dupes.py (duplicates), slyce_write.py (sizing, states, parts); helpers in slyce_shapes.py
   scripts/slyce_test.py   regression test: re-process exported PSDs without Photoshop, compare with a baseline
   scripts/slyce_brief.py  plan_brief.md: a short digest of tree.json + plan.json for the planner
+  scripts/slyce_review_brief.py  review_brief.md: a short digest of manifest.json for the reviewer
   scripts/slyce_verify.py the mechanical checks after every export (names, files, sizes, links, coverage)
   scripts/slyce_imaging.py, slyce_png.py, slyce_sheet.py, slyce_review.py, slyce_rules.py
   scripts/install_skill.py installs the skill into ~/.claude/skills/slyce and the agents into ~/.claude/agents
@@ -40,6 +41,6 @@
   .slyce/log.txt     every progress line of the last command (per element)
   .slyce/names.json  each layer's sprite name in the last plan (numbered names stay put)
   .slyce/plan_brief.md, plan_sheet-<n>.png + plan_sheet.json      for the planner (6 x 6 per page)
-  .slyce/review_sheet-<n>.png + review_sheet.json, review_round<N>.md   for the reviewer
+  .slyce/review_brief.md, review_sheet-<n>.png + review_sheet.json, review_round<N>.md   for the reviewer
   .slyce/timings.jsonl  seconds per stage, one line per command
 ```
