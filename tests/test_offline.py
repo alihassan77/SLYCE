@@ -408,5 +408,40 @@ class Checks(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+
+class Snapshots(unittest.TestCase):
+    """slyce_snapshot on made-up rasters: a UI section flattened into one layer is a snapshot, one object is not."""
+
+    def img(self, w, h):
+        return P.Img(w, h, bytearray(w * h * 4))
+
+    def rect(self, im, x0, y0, x1, y1, c):
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                im.px[(y * im.w + x) * 4:(y * im.w + x) * 4 + 4] = bytes(c)
+
+    def test_verdicts(self):
+        import slyce_snapshot as S
+        strip = self.img(240, 60)                          # a bar holding 4 items side by side
+        self.rect(strip, 0, 0, 240, 60, (90, 70, 200, 255))
+        for k in range(4):
+            self.rect(strip, 20 + 55 * k, 12, 55 + 55 * k, 48, (250, 200, 40, 255))
+        self.assertEqual(S.classify(strip)[0], "snapshot")
+        ribbon = self.img(240, 60)                         # one plain box: a ribbon or a bar
+        self.rect(ribbon, 0, 0, 240, 60, (250, 190, 30, 255))
+        self.assertEqual(S.classify(ribbon)[0], "export")
+        icon = self.img(100, 100)                          # one box with one feature: an icon
+        self.rect(icon, 0, 0, 100, 100, (230, 230, 250, 255))
+        self.rect(icon, 40, 30, 60, 70, (30, 20, 60, 255))
+        self.assertEqual(S.classify(icon)[0], "export")
+        dots = self.img(200, 60)                           # soft see-through dots: an effect, not objects
+        for k in range(4):
+            self.rect(dots, 10 + 50 * k, 20, 40 + 50 * k, 50, (80, 40, 160, 150))
+        self.assertEqual(S.classify(dots)[0], "export")
+        row = self.img(200, 60)                            # 3+ similar solid objects apart from each other
+        for k in range(4):
+            self.rect(row, 10 + 50 * k, 15, 40 + 50 * k, 45, (240, 180, 30, 255))
+        self.assertEqual(S.classify(row)[0], "snapshot")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -270,7 +270,8 @@ def cmd_plan(ctx, run):
     tree = read_json(os.path.join(run, "tree.json"))
     names_path = os.path.join(ctx.state, "names.json")   # each layer's sprite name in the last plan
     remembered = read_json(names_path) if os.path.exists(names_path) else None
-    plan = slyce_plan.make_plan(tree, ctx.rules, os.path.basename(run), ctx.name, remembered)
+    import slyce_snapshot
+    plan = slyce_plan.make_plan(tree, ctx.rules, os.path.basename(run), ctx.name, remembered, slyce_snapshot.find(tree, run))
     write_json(os.path.join(run, "plan.json"), plan)
     write_json(names_path, slyce_plan.plan_names(plan))
     # Plan sheet for the planner agent: every planned element's thumbnail (with effects), numbered.
