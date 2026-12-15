@@ -443,5 +443,23 @@ class Snapshots(unittest.TestCase):
             self.rect(row, 10 + 50 * k, 15, 40 + 50 * k, 45, (240, 180, 30, 255))
         self.assertEqual(S.classify(row)[0], "snapshot")
 
+
+class TestNamedLookAlikes(unittest.TestCase):
+    """A middle tab and a rounded last tab look 96% alike, but the plan names them as two things (Cone Craze)."""
+
+    def test_named_apart(self):
+        import slyce_dupes as D
+        el = lambda n, r=True: {"name": n, "renamed": r}
+        self.assertTrue(D._named_apart(el("Btn-Tab-Middle"), el("Btn-Tab-Last")))
+        self.assertFalse(D._named_apart(el("Light-1"), el("Light-2")))          # instance numbers: one thing
+        self.assertFalse(D._named_apart(el("Btn-Tab-Middle"), el("Shape-4", False)))
+
+    def test_only_unscaled_matches(self):
+        import slyce_dupes as D
+        self.assertTrue(D._unscaled({"scale": 1.0, "angle": 359.8}))
+        self.assertFalse(D._unscaled({"scale": 0.93, "angle": 0}))              # a smaller tick is still that tick
+        self.assertFalse(D._unscaled({"scale": 1.0, "angle": 30}))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
